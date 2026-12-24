@@ -1,0 +1,617 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Hybrid 模型的 KV Pool 执行流程 · ETK Infer Visualizer</title>
+  <script>
+    try {
+      const saved = localStorage.getItem('etk-vis-theme');
+      if (saved === 'dark' || (!saved && matchMedia('(prefers-color-scheme: dark)').matches))
+        document.documentElement.dataset.theme = 'dark';
+    } catch { /* file:// may disallow storage */ }
+  </script>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg:#f5f7fb; --paper:#fff; --soft:#f3f6fb; --ink:#15243d; --sub:#56667c;
+      --line:#dce3ed; --wire:#b5c1d3; --dot:#d9e1ec; --blue:#205adc; --teal:#087e76;
+      --violet:#7145c6; --gold:#a66109; --btn:#245cdb;
+      --shadow:0 3px 10px #1d365a06,0 1px 3px #1d365a08;
+      --mono:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;
+    }
+    [data-theme=dark] {
+      color-scheme:dark;
+      --bg:#0c1320; --paper:#151f30; --soft:#1c293d; --ink:#e6eefc; --sub:#acbbd0;
+      --line:#2c3c54; --wire:#536885; --dot:#2a3952; --blue:#8eb4ff; --teal:#53d5c2;
+      --violet:#bf9eff; --gold:#f2ba65; --shadow:none;
+    }
+    * { box-sizing:border-box }
+    body { margin:0; background:var(--bg); color:var(--ink); font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; -webkit-font-smoothing:antialiased }
+    button,select,input { color:inherit; font:inherit; accent-color:var(--blue) }
+    button,select,a { -webkit-tap-highlight-color:transparent }
+    button,select { cursor:pointer; border:1px solid var(--line); background:var(--paper); border-radius:8px; padding:7px 12px; line-height:1.4; font-size:13px; font-weight:550 }
+    button,a,.row { display:inline-flex; align-items:center; justify-content:center; gap:7px }
+    button,a { transition:background .16s,color .16s,border-color .16s }
+    button:disabled { opacity:.4; cursor:default }
+    button:not(:disabled):hover,select:hover { border-color:var(--blue); color:var(--blue) }
+    :focus-visible { outline:3px solid var(--blue); outline-offset:3px }
+    a { text-decoration:none; color:var(--blue); font-weight:550 }
+    a:hover { text-decoration:underline }
+    .icon { width:17px; height:17px; flex:none; vertical-align:middle; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round }
+    h1,h2,p { margin:0 }
+    h1 { font-size:clamp(22px,2.2vw,28px); letter-spacing:-.65px; line-height:1.35 }
+    h2 { font-size:17px; letter-spacing:-.25px }
+    p { color:var(--sub) }
+    strong,b { font-weight:650 }
+    .num { font: .95em/1.5 var(--mono); font-variant-numeric:tabular-nums; overflow-wrap:anywhere }
+    small,.hint { font-size:12px; color:var(--sub); font-weight:400 }
+    [hidden] { display:none!important }
+    .wrap { max-width:1240px; margin:auto; padding:18px 26px 44px }
+    .between { display:flex; align-items:center; justify-content:space-between; gap:14px; flex-wrap:wrap }
+    .crumb { color:var(--sub); font-size:13px; font-weight:550 }
+    .crumb a { color:inherit }
+    .crumb a:hover { color:var(--blue) }
+    .crumb i { color:var(--wire); font-style:normal; margin:0 4px }
+    .text-btn { background:none; padding:3px; color:var(--sub); border:none }
+    .title { margin:16px 0 21px }
+    .title p { margin-top:5px; font-size:13.5px }
+    .switch { display:flex; padding:3px; background:var(--soft); border-radius:10px; border:1px solid var(--line) }
+    .switch button { border:0; background:none; color:var(--sub); padding:7px 13px }
+    .switch [aria-pressed=true] { background:var(--paper); box-shadow:0 1px 4px #14294a18; color:var(--blue) }
+    .switch [data-version=base][aria-pressed=true] { color:var(--gold) }
+    .dot { display:inline-block; width:8px; height:8px; border-radius:3px; background:currentColor; flex:none }
+    .surface { background:var(--paper); border:1px solid var(--line); border-radius:15px; box-shadow:var(--shadow); min-width:0 }
+    .gap { margin-top:16px }
+    .blue { --tone:var(--blue) }
+    .teal { --tone:var(--teal) }
+    .violet { --tone:var(--violet) }
+    .tag,.sq { display:inline-flex; align-items:center; justify-content:center; flex:none; color:var(--tone); background:color-mix(in srgb,var(--tone) 10%,var(--paper)); border-radius:7px; font-size:12px; font-weight:600; padding:3px 8px; gap:6px }
+    .sq { width:32px; height:32px; border-radius:9px; padding:0 }
+    .sq .icon { width:19px; height:19px }
+    .chapters { display:grid; grid-template-columns:1fr 1fr 1fr; gap:12px; margin-bottom:14px }
+    .chapter { text-align:left; gap:13px; justify-content:flex-start; border-radius:12px; padding:13px 16px; font-size:14px; position:relative; min-width:0 }
+    .chapter .letter { font:700 17px/1 var(--mono); border-radius:10px; height:36px; width:36px; flex:none; display:grid; place-items:center; color:var(--tone); background:color-mix(in srgb,var(--tone) 10%,var(--paper)) }
+    .chapter small { display:block; margin-top:3px }
+    .chapter[aria-pressed=true] { border-color:var(--tone); background:color-mix(in srgb,var(--tone) 5%,var(--paper)); box-shadow:inset 0 0 0 .5px var(--tone); color:var(--tone) }
+    .chapter[aria-pressed=true] .letter { background:var(--tone); color:var(--paper) }
+    .chapter .icon { margin-left:auto; color:var(--tone); opacity:.65; width:26px; height:26px }
+    .player { overflow:hidden }
+    .toolbar { padding:13px 18px; border-bottom:1px solid var(--line); display:flex; justify-content:space-between; align-items:center; gap:20px }
+    .controls { display:flex; align-items:center; gap:7px; flex-shrink:0 }
+    .controls button,.controls select { font-size:13px; height:34px; padding:5px 10px }
+    .controls select { padding-right:3px }
+    .solid,.solid:not(:disabled):hover { color:white; background:var(--btn); border-color:var(--btn) }
+    .solid:not(:disabled):hover { filter:brightness(1.09) }
+    #play { min-width:76px }
+    .steps { display:flex; align-items:center; justify-content:space-between; flex:1; max-width:715px; gap:4px }
+    .steps button { position:relative; flex:1; padding:6px 0; white-space:nowrap; gap:8px; background:none; border:0; color:var(--sub); font-weight:500; font-size:14px }
+    .steps button::before { content:""; background:var(--line); height:3px; border-radius:4px; inset:auto 1px -2px; position:absolute }
+    .steps button.past::before { background:color-mix(in srgb,var(--blue) 35%,var(--paper)) }
+    .steps button[aria-current=step] { color:var(--blue); font-weight:650 }
+    .steps button[aria-current=step]::before { background:var(--blue) }
+    .stage { display:grid; grid-template-columns:minmax(0,2.05fr) minmax(310px,1fr) }
+    .canvas { min-width:0; display:flex; flex-direction:column; justify-content:space-between; background-color:color-mix(in srgb,var(--soft) 48%,var(--paper)); background-image:radial-gradient(var(--dot) .78px,transparent .9px); background-size:16px 16px; padding:15px 17px }
+    .map-head { display:flex; align-items:center; gap:8px; justify-content:space-between; color:var(--sub); font-size:12px }
+    .legend { display:flex; flex-wrap:wrap; gap:14px; color:var(--sub); align-items:center; font-size:12px }
+    .key { display:inline-flex; align-items:center; gap:6px }
+    .sample { width:21px; height:0; border-top:2px dashed var(--blue) }
+    .sample.data { border-top:3px solid var(--teal) }
+    .board { height:245px; position:relative; isolation:isolate; margin:5px 0 0 }
+    .wires { width:100%; height:100%; position:absolute; inset:0; overflow:visible; pointer-events:none; z-index:-1 }
+    .wire { fill:none; stroke:var(--wire); stroke-width:1.45px; vector-effect:non-scaling-stroke; stroke-linejoin:round }
+    .wire.active { stroke:var(--blue); stroke-width:2.1; stroke-dasharray:6 5; animation:flow .9s infinite linear }
+    .wire.data { stroke:var(--teal); stroke-width:3; stroke-dasharray:none }
+    .packet { fill:none; stroke:var(--teal); stroke-dasharray:3 33; stroke-width:7px; stroke-linecap:round; vector-effect:non-scaling-stroke; animation:payload 1.2s linear infinite }
+    @keyframes flow { to { stroke-dashoffset:-22 } }
+    @keyframes payload { to { stroke-dashoffset:-72 } }
+    .actor { position:absolute; transform:translate(-50%,-50%); width:26.5%; height:84px; border-radius:12px; box-shadow:var(--shadow); padding:9px 10px; justify-content:flex-start; gap:11px; text-align:left; font-size:15px; letter-spacing:-.22px }
+    .actor .desc { display:block; color:var(--sub); font-size:12px; font-weight:450; margin-top:4px; letter-spacing:0 }
+    .actor.active { border-color:var(--tone); color:var(--tone); background:color-mix(in srgb,var(--tone) 5%,var(--paper)); box-shadow:0 0 0 3px color-mix(in srgb,var(--tone) 10%,transparent) }
+    .actor.active .sq { background-color:var(--tone); color:var(--paper) }
+    .actor.active .desc { color:var(--tone) }
+    .actor[aria-pressed=true] { outline:2px solid var(--tone); outline-offset:2px }
+    .explain { display:flex; flex-direction:column; gap:11px; min-width:0; border-left:1px solid var(--line); padding:21px 23px; min-height:313px }
+    .explain h2 { font-size:19px; line-height:1.45 }
+    .explain p { line-height:1.75; color:var(--sub) }
+    .explain strong { color:var(--ink) }
+    .message { padding:11px 19px; background:color-mix(in srgb,var(--blue) 5%,var(--paper)); display:flex; gap:10px; align-items:center; color:var(--blue); border-top:1px solid var(--line); font-size:13px }
+    .message .summary { font-size:13px; overflow-wrap:anywhere }
+    .message .jump { margin-left:auto; padding:3px; border:0; color:var(--blue); background:none; white-space:nowrap }
+    .link { color:var(--blue); border:none; padding:0; background:none; font-weight:550; white-space:nowrap }
+    .link:hover { text-decoration:underline }
+    .link .icon { width:14px; height:14px }
+    details { padding:12px 0; border-bottom:1px solid var(--line) }
+    summary { cursor:pointer; font-weight:580 }
+    details p { margin-top:6px; font-size:13px }
+    footer { margin-top:19px; color:var(--sub); font-size:12px }
+    footer a { font-weight:500 }
+    .keycap { border:1px solid var(--line); padding:1px 5px; background:var(--paper); border-radius:4px }
+    .steps .num { display:grid; place-items:center; width:20px; height:20px; border-radius:50%; background:var(--soft); font-size:12px; color:var(--sub) }
+    .steps [aria-current=step] .num { color:var(--paper); background:var(--blue) }
+    .steps button.past .num { color:var(--blue) }
+    .map-head { padding-inline:6px }
+    .explain .tag { padding:4px 10px }
+    .explain h2 { margin-top:3px }
+    .explain p { font-size:14.5px }
+    .explain .link { align-self:flex-start; margin-top:auto }
+    .inventory { background:var(--soft); border-radius:10px; padding:10px 13px; margin-top:auto }
+    .inventory .between { gap:5px; font-size:13px }
+    .inventory .between+.between { margin-top:4px }
+    .inventory b { color:var(--tone,var(--sub)); display:flex; align-items:center; gap:5px; font-weight:600 }
+    .inventory small { display:block; margin-bottom:6px }
+    .inventory .icon { width:15px; height:15px }
+    .message { min-height:48px; padding-inline:22px }
+    .message .icon { width:16px }
+    .message .summary { font-weight:500 }
+    .overview { padding:18px 22px }
+    .overview .legend { gap:17px }
+    .summary-row { display:grid; grid-template-columns:125px 1fr 176px; width:100%; gap:15px; padding:7px 10px; border:0; align-items:center; border-radius:7px; text-align:left }
+    .summary-row[aria-pressed=true] { background:var(--soft) }
+    .summary-row:first-child { margin-top:11px }
+    .summary-row span:first-child { font-weight:600 }
+    .summary-row .value { text-align:right; font-weight:500; color:var(--sub); font-variant-numeric:tabular-nums }
+    .summary-row .value strong { color:var(--ink) }
+    .bar { display:flex; border-radius:5px; height:20px; overflow:hidden; gap:2px }
+    .bar i { display:block; background:var(--violet); flex:auto; transition:width .35s }
+    .bar .reuse { flex:none; background:var(--teal) }
+    .bar .reuse[hidden] { display:none }
+    .details-note { margin-top:9px; padding:8px 4px 0; border:0; border-top:1px solid var(--line) }
+    .details-note summary { color:var(--sub); font-size:13px; font-weight:500 }
+    .details-note p { line-height:1.8 }
+    .details-note a { margin-left:4px }
+    .teal-dot { color:var(--teal) }
+    .violet-dot { color:var(--violet) }
+    @media(max-width:1090px) {
+      .wrap { padding-inline:18px }
+      .actor { font-size:14px; gap:7px; padding:7px; height:78px; width:28% }
+      .actor .sq { width:26px; height:28px }
+      .actor .sq .icon { width:16px }
+      .actor .desc { font-size:11.5px }
+      .canvas { padding-inline:10px }
+      .explain { padding:16px }
+      .chapter { padding:12px; gap:9px }
+      .chapter .icon { display:none }
+      .steps button { font-size:13px; gap:5px }
+    }
+    @media(max-width:925px) {
+      .stage { grid-template-columns:1fr }
+      .explain { min-height:0; border-left:0; border-top:1px solid var(--line); display:grid; grid-template-columns:1.6fr 1fr; gap:8px 16px }
+      .explain>* { grid-column:1 }
+      .inventory { grid-column:2; grid-row:1 / 4; margin:auto 0; align-self:center }
+      .explain.inspect { display:flex }
+      .explain h2 { font-size:17px }
+      .explain p { font-size:14px }
+      .canvas { padding:12px 14px }
+      .board { height:215px }
+      .actor { padding:9px; font-size:14px; gap:8px; height:72px }
+      .actor .desc { font-size:12px }
+      .toolbar { gap:11px; flex-wrap:wrap; justify-content:center; padding:12px 14px }
+      .steps { max-width:none; flex-basis:100% }
+      .chapter small { font-size:11px }
+      .chapter .letter { width:29px; height:32px }
+      .chapter { padding:10px 8px; gap:8px; font-size:13px }
+      .title { margin-block:12px }
+      .summary-row { grid-template-columns:100px 1fr 160px; gap:10px }
+    }
+    @media(max-width:680px) {
+      .wrap { padding:12px 10px 35px }
+      .title { gap:10px }
+      .title p { font-size:12.5px; line-height:1.7 }
+      .crumb { font-size:12px }
+      .switch { padding:2px }
+      .switch button { font-size:12px; padding:6px 11px }
+      .chapters { gap:6px; margin-bottom:10px }
+      .chapter { gap:5px; justify-content:center; font-size:12px; border-radius:9px; padding:10px 3px }
+      .chapter small,.keyboard,.chapter .long { display:none }
+      .chapter .letter { font-size:13px; width:20px; height:23px; border-radius:5px }
+      .toolbar { padding:7px 9px 10px }
+      .steps { gap:2px }
+      .steps button { font-size:12px; font-weight:550 }
+      .steps .num { display:none }
+      .controls { gap:6px }
+      .controls button,.controls select { font-size:12px; padding:4px 8px; gap:3px; height:32px }
+      .canvas { padding:9px 6px }
+      .map-head,.legend { font-size:11px; gap:10px }
+      .board { height:204px }
+      .actor { width:29%; height:77px; flex-direction:column; justify-content:center; gap:3px; text-align:center; padding:3px; font-size:clamp(11px,2.75vw,13px); line-height:1.2 }
+      .actor .sq { height:20px; width:24px; border-radius:5px }
+      .actor .sq .icon { width:15px; height:15px }
+      .actor .desc { font-size:10.5px; margin-top:4px; letter-spacing:-.25px }
+      .explain { display:flex; padding:13px; gap:7px }
+      .explain h2 { font-size:17px; margin:0 }
+      .explain p { font-size:13.5px }
+      .inventory { width:100%; display:flex; flex-wrap:wrap; justify-content:space-around; gap:4px 9px; padding:9px 5px }
+      .inventory .between { gap:6px; font-size:12px }
+      .inventory small { display:block; flex-basis:100%; font-size:11px; text-align:center; margin:0 }
+      .inventory .between+.between { margin:0 }
+      .message { padding:10px 13px; gap:6px; flex-wrap:wrap }
+      .message .summary { font-size:12.5px; flex:1; min-width:65% }
+      .message .jump { font-size:12px }
+      .overview { padding:14px 12px }
+      .overview h2 { font-size:15px }
+      .overview .legend { gap:9px }
+      .summary-row { grid-template-columns:78px 1fr; gap:2px 7px; padding:7px; font-size:12px }
+      .summary-row .value { grid-column:2; font-size:11.5px }
+      .bar { height:13px }
+      .between { gap:8px }
+      footer .row { flex-wrap:wrap; justify-content:flex-start }
+    }
+    @media(max-width:390px) {
+      .actor { font-size:10px }
+      .actor .desc { font-size:9.5px }
+      .controls #prev .icon,.controls #next .icon,.map-head>span { display:none }
+      .inventory .icon { display:none }
+      .controls { gap:4px }
+      .controls button,.controls select { padding-inline:5px }
+      #play { min-width:62px }
+      .steps button { font-size:11px }
+    }
+    @media(max-width:350px) {
+      h1 { font-size:19px }
+      .crumb { gap:3px; font-size:11px }
+      .text-btn { font-size:11px; gap:4px }
+    }
+    @media(prefers-reduced-motion:reduce) {
+      *,*::before,*::after { animation:none!important; transition:none!important }
+    }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <div class="between">
+      <div class="row crumb"><a href="../index.html"><span data-icon="back"></span>返回首页</a><i>/</i>KV Pool<i>/</i>AscendStore</div>
+      <button class="text-btn" id="theme"></button>
+    </div>
+    <header class="between title">
+      <div>
+        <h1>Hybrid 模型的 KV Pool 执行流程</h1>
+        <p>三个请求共用同一段开头，结尾各不相同。看看谁决定能复用多少，谁负责搬运和计算。</p>
+      </div>
+      <div class="switch" role="group" aria-label="切换分叉点缓存策略">
+        <button data-version="base" aria-pressed="false">修复前</button>
+        <button data-version="pr" aria-pressed="true"><span data-icon="branch"></span>启用分叉点缓存</button>
+      </div>
+    </header>
+    <section aria-label="请求执行过程">
+      <div class="chapters" role="group" aria-label="切换请求">
+        <button class="chapter blue" data-request="0"><span class="letter">A</span><span>首次请求<small>从空池建立缓存</small></span><span data-icon="stack"></span></button>
+        <button class="chapter violet" data-request="1"><span class="letter">B</span><span>前缀分叉<small id="intro-b"></small></span><span data-icon="branch"></span></button>
+        <button class="chapter teal" data-request="2"><span class="letter">C</span><span>再次请求<small id="intro-c"></small></span><span data-icon="restore"></span></button>
+      </div>
+      <div class="surface player">
+        <div class="toolbar">
+          <div id="steps" class="steps" role="group" aria-label="执行阶段"></div>
+          <div class="controls">
+            <button id="prev"><span data-icon="left"></span>上一步</button>
+            <button id="play" class="solid"></button>
+            <button id="next">下一步<span data-icon="right"></span></button>
+            <select id="speed" aria-label="播放速度"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
+            <button id="reset" aria-label="回到请求 A 第一步" title="回到第一步"><span data-icon="reset"></span></button>
+          </div>
+        </div>
+        <div class="stage">
+          <div class="canvas">
+            <div class="map-head">
+              <div class="legend"><span class="key"><i class="sample"></i>控制消息</span><span class="key"><i class="sample data"></i>KV 数据</span></div>
+              <span>点组件看职责</span>
+            </div>
+            <div class="board" id="board">
+              <svg class="wires" id="wires" aria-hidden="true">
+                <defs>
+                  <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path fill="var(--blue)" d="M0 0 L10 5 0 10 Z"/></marker>
+                  <marker id="dataArr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="4" markerHeight="4" orient="auto"><path fill="var(--teal)" d="M0 0 L10 5 0 10 Z"/></marker>
+                </defs>
+                <g id="paths"></g>
+              </svg>
+            </div>
+          </div>
+          <aside id="explain" aria-live="polite" class="explain"></aside>
+        </div>
+        <div class="message">
+          <span data-icon="info"></span><span id="result" class="summary"></span>
+          <button id="jump" class="jump"></button>
+        </div>
+      </div>
+    </section>
+    <section class="surface overview gap" aria-label="三个请求对比">
+      <div class="between">
+        <h2>每个请求要重新算多少？</h2>
+        <div class="legend"><span class="key"><i class="dot teal-dot"></i>复用</span><span class="key"><i class="dot violet-dot"></i>新计算</span></div>
+      </div>
+      <div id="bars"></div>
+      <details class="details-note">
+        <summary>为什么共享 4,096 个 token，最多只能复用 3,840 个？</summary>
+        <p>每个请求有 4,096 个共同 token 和 512 个不同的 token。整块缓存每 640 个 token 对齐一次，前六块完全相同。第七块包含不同的结尾，所以最多复用 6 × 640 = 3,840 个，还需计算 256 + 512 = 768 个。</p>
+        <p>本例假设每次请求的本地缓存为空，上一请求的写入已可读。图中只检查共同前缀末块处的状态，省略各自结尾的私有状态。条形长度表示 token 数，不代表耗时。</p>
+      </details>
+    </section>
+    <footer class="between">
+      <span>教学示例 · Full Attention + GDN · AscendStore 整块传输</span>
+      <div class="row"><span class="keyboard"><span class="keycap">←</span> <span class="keycap">→</span> 步进　<span class="keycap">空格</span> 播放　</span>
+        <a href="https://github.com/vllm-project/vllm-ascend/pull/28098" target="_blank" rel="noopener">PR #28098<span data-icon="external"></span></a></div>
+    </footer>
+  </main>
+  <script>
+    'use strict';
+    const $ = id => document.getElementById(id);
+    const all = selector => document.querySelectorAll(selector);
+    const icons = {
+      check:'m4 12 5 5L20 6', minus:'M5 12h14',
+      info:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 11v5m0-9v.4',
+      back:'M20 12H4m7-7-7 7 7 7', left:'m15 5-7 7 7 7',right:'m9 5 7 7-7 7',
+      reset:'M3 4v6h6M3 10a9 9 0 1 1 2 8', external:'M13 4h7v7m0-7L9 15m1-10H5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1v-5',
+      play:'M6 4v16l13-8Z', pause:'M7 4h3v16H7zM14 4h3v16h-3z',
+      moon:'M20.5 14A9 9 0 0 1 10 3a9 9 0 1 0 10.5 11Z',
+      sun:'M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5M17.5 17.5 19 19M5 19l1.5-1.5M17.5 6.5 19 5',
+      stack:'m12 3 10 5-10 5L2 8zm-10 9 10 5 10-5M2 16l10 5 10-5',
+      branch:'M5 12h4c4 0 3-6 7-6h4M9 12c4 0 3 6 7 6h4m-3-15 3 3-3 3m0 6 3 3-3 3',
+      restore:'M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5',
+      core:'M4 4h16v16H4zm4 5h1m3 0h4m-8 6h1m3 0h4M8 2v4m8-4v4',
+      pool:'M3 6c0-4 18-4 18 0s-18 4-18 0v12c0 4 18 4 18 0V6M3 12c0 4 18 4 18 0',
+      ps:'M3 7h17m-5-5 5 5-5 5M21 17H4m5-5-5 5 5 5',
+      worker:'M3 3h18v7H3zm0 11h18v7H3zM7 6.5h.2M7 17.5h.2M11 6.5h6M11 17.5h6',
+      coord:'M3 3h6v5H3zm12 0h6v5h-6zM9 16h6v5H9zM6 8v4h12V8m-6 4v4',
+      npu:'M5 5h14v14H5zm4 4h6v6H9zM9 2v3m6-3v3m-6 14v3m6-3v3M2 9h3m-3 6h3M19 9h3m-3 6h3'
+    };
+    function icon(name) {
+      return `<svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="${icons[name]}" ${['play','pause'].includes(name) ? 'fill="currentColor"' : ''}/></svg>`;
+    }
+    all('[data-icon]').forEach(el => el.outerHTML = icon(el.dataset.icon));
+
+    // A logical view of component responsibilities, not a process or network map.
+    const actors = {
+      core: {name:'Scheduler',label:'安排计算',color:'blue',step:0,
+        job:'决定从哪里开始算', desc:'vLLM 的调度器先检查本地缓存，再通过 AscendStore 查询外部池。拿到结果后，它安排显存和计算任务。',
+        example:'遇到值得保存的分叉点，Scheduler 可以让计算在这里先停一次，留下当时的 GDN 状态。'},
+      ps: {name:'AscendStore',label:'连接调度与存储',color:'blue',step:1,
+        job:'把调度器和外部池连接起来',desc:'这是 vLLM 的缓存连接器。调度端的 Pool Scheduler 发起查询、返回复用长度，并把需要补存的位置告诉 Scheduler。',
+        example:'Worker 端负责具体查询和读写。图中把两端的职责分开，方便跟踪控制消息和实际数据。'},
+      coord: {name:'Coordinator',label:'判断复用长度',color:'violet',step:2,
+        job:'找到两类缓存都可用的位置',desc:'Coordinator 在 Worker 侧汇总查询结果。Attention 要有连续的 KV，GDN 要有同一位置的状态。只有两者配齐的部分才可以跳过。',
+        example:'它也能发现“KV 已经有了，但状态还缺失”的位置，提醒 Scheduler 在本次重算时补存。'},
+      npu: {name:'NPU · HBM',label:'本地显存与计算',color:'teal',step:3,
+        job:'从已恢复的位置继续执行',desc:'HBM 是设备上的本地显存，NPU 使用这里的缓存完成计算。每处理一段输入，模型都会产生新的 KV，并更新 GDN 状态。',
+        example:'GDN 的状态会持续变化。要让后续请求从中间某处继续，就要单独保留那个时刻的状态。'},
+      worker: {name:'Worker',label:'搬运数据并执行',color:'teal',step:3,
+        job:'按调度结果执行读写和计算',desc:'Worker 按调度计划把共享池中的数据搬回本地显存，再让 NPU 完成剩余计算。没有命中时，直接从头算。',
+        example:'计算后，Worker 将值得复用的 KV 和状态写回池中。写入可读后，后续请求才能使用。'},
+      pool: {name:'KV Pool',label:'跨请求共享缓存',color:'teal',step:4,
+        job:'为后续请求保留计算结果',desc:'外部池可以保存两类对象。Full Attention 按块保存历史 KV，GDN 通常只保存少数位置的状态快照。',
+        example:'即使两次请求的总长度相同，只要结尾不同，结尾的状态也无法互用。共同开头的状态才有复用价值。'}
+    };
+    const stages=['接收请求','查询缓存','判断命中','执行计算','写回共享池'];
+    const requests=['A','B','C'];
+    const length=4608, shared=4096, block=640;
+    const fork=Math.floor(shared/block)*block;
+    const format=n=>n.toLocaleString('en-US');
+    const state={request:0,step:0,patched:true,inspect:null};
+    const last=stages.length*requests.length-1;
+    const position=()=>state.request*stages.length+state.step;
+    let timer=null;
+
+    // Only the last complete shared block is tracked. Private tails are omitted.
+    function simulate(patched) {
+      let kv=false, gdn=false;
+      return requests.map(id=>{
+        const before={kv,gdn};
+        const hit=kv && gdn ? fork : 0;
+        const checkpoint=patched && kv && !gdn;
+        kv=true;
+        if (checkpoint) gdn=true;
+        return {id,before,after:{kv,gdn},hit,checkpoint,work:length-hit};
+      });
+    }
+    function describe(r) {
+      const first=!r.before.kv;
+      const match=r.hit>0;
+      const keep=r.checkpoint;
+      const next=r.id==='C'?'下一次请求':r.id==='A'?'请求 B':'请求 C';
+      const handoff=first ? '从空池开始，完整计算一次。' : match ?
+        'Attention KV 和 GDN 状态都在，可以直接复用。' :
+        keep?'本次仍要从头算，但要在共同前缀处补存状态。':'缺少 GDN 状态，调度器也没有收到补存提示。';
+      return [
+        {actor:'core',control:['core-ps'],data:[],
+          title:`请求 ${r.id} 到达调度器`,
+          text:first?'Scheduler 先查设备上的本地缓存。这里从空缓存开始，于是它让 AscendStore 去外部共享池查找可用的历史结果。':
+            `请求 ${r.id} 和 A 的开头相同，结尾不同。本地没有可用缓存，Scheduler 请 AscendStore 到共享池里找一找。`,
+          result:'Scheduler 发起查询，暂时还没有搬运数据。'},
+        {actor:'ps',control:['ps-coord','coord-pool'],data:[],
+          title:'共享池里有什么？',
+          text:first?'AscendStore 检查两类数据。Full Attention 保存之前的 KV，GDN 保存计算到某个位置时的状态。第一个请求到达时，两类数据都没有。':
+            match?'共享池里已经有公共前缀的 Attention KV，B 又补齐了同一位置的 GDN 状态。AscendStore 把查询结果交给 Coordinator。':
+            '池里有相同开头的 Attention KV。上一个请求保存的 GDN 状态却已经包含了它自己的结尾，不能用于这里。',
+          result:first?'两类数据都还没有写入。':match?'两类缓存都可读，接下来确认能跳过多少计算。':'找到了公共 KV，还缺少对应的 GDN 状态。'},
+        {actor:'coord',control:['pool-coord','coord-ps','ps-core'],data:[],
+          title:first?'没有可复用的前缀':match?'两类缓存都能用':'为什么有 KV 还要重算？',
+          text:first?'Coordinator 要确认两类缓存能从同一位置恢复。当前外部池为空，调度器会安排 NPU 从第一个 token 开始算。':
+            match?`Coordinator 确认两类缓存都覆盖到 <strong>${format(fork)}</strong>。Scheduler 可以跳过这段，只安排后面的 <strong>${format(r.work)}</strong> 个 token。`:
+            `只靠 KV 无法恢复 GDN。Coordinator 判断本次可复用 <strong>0</strong> 个 token。${keep?'它还把共同前缀的位置传回去，让调度器安排补存。':'修复前只返回命中长度，调度器不知道应该在哪里补存。'}`,
+          result:handoff},
+        {actor:'worker',control:match?['core-ps','ps-worker']:['core-ps','ps-worker','worker-npu'],data:match?['pool-worker','worker-npu']:[],
+          title:match?'先回填，再算剩余部分':keep?'重算时留下一份状态':'从头执行计算',
+          text:match?`Worker 从共享池把 KV 和 GDN 状态搬进 NPU 显存。NPU 从公共前缀之后继续，只需计算 <strong>${format(r.work)}</strong> 个 token。`:
+            keep?`Worker 按调度计划让 NPU 算到 <strong>${format(fork)}</strong> 时先停一下，保留此处的 GDN 状态，再继续计算。B 自己仍要算完 <strong>${format(length)}</strong> 个 token。`:
+            `没有可恢复的数据，Worker 跳过回填，直接让 NPU 计算全部 <strong>${format(length)}</strong> 个 token。${first?'此时还不知道后续请求会在哪里分叉。':'计算跨过了分叉点，没有单独保存那里的 GDN 状态。'}`,
+          result:match?'Worker 负责回填，NPU 只处理尚未计算的部分。':keep?'状态已经算出，写回共享池后才能给其他请求使用。':'本次没有读取外部 KV，所有输入都要重新计算。'},
+        {actor:'pool',control:[],data:['npu-worker','worker-pool'],
+          title:first?'A 建立第一份缓存':keep?'B 补齐了分叉点状态':match?'C 复用成功':'仍然缺少分叉点状态',
+          text:first?'Worker 写回完整的 Attention KV 块和靠近 A 结尾的 GDN 状态。公共前缀中间还没有单独的 GDN 快照。':
+            keep?'Worker 把刚保留的 GDN 状态写入共享池。它与 A 已有的公共 KV 对齐。等数据可读后，C 就能从这里继续。':
+            match?'Worker 写入 C 新产生的可缓存结果。公共前缀的 KV 和 GDN 状态仍留在池中，后续相同开头的请求也可以复用。':
+            'Worker 保存了当前请求自己的结果。公共前缀处仍然没有 GDN 快照，下一个不同结尾的请求还得从头计算。',
+          result:first?'请求 B 会发现两次请求共享了开头。':match?`本次少算了 ${format(r.hit)} 个 token，生成阶段可以继续。`:
+            keep?`${next} 可以复用 ${format(fork)} 个 token。`:'切换到「启用分叉点缓存」，观察 B 的写回结果。'}
+      ][state.step];
+    }
+    function initBoard() {
+      $('steps').innerHTML=stages.map((name,i)=>`<button data-stage="${i}"><span class="num">${i+1}</span>${name}</button>`).join('');
+      Object.entries(actors).forEach(([id,a],i)=>{
+        $('board').insertAdjacentHTML('beforeend',`<button class="actor ${a.color}" id="node-${id}" data-actor="${id}"
+          style="left:${[16.5,50,83.5][i%3]}%;top:${i<3?24:76}%" aria-label="查看 ${a.name} 的职责">
+          <span class="sq">${icon(id)}</span><span>${a.name}<span class="desc">${a.label}</span></span></button>`);
+      });
+    }
+    function drawLinks(d) {
+      const bounds=$('board').getBoundingClientRect();
+      const box=id=>$('node-'+id).getBoundingClientRect();
+      const edges=['core-ps','ps-coord','ps-worker','coord-pool','npu-worker','worker-pool'];
+      const active=new Set([d.actor]);
+      const paths=edges.map(key=>{
+        const [a,b]=key.split('-');
+        const opposite=b+'-'+a;
+        const data=d.data.includes(key)||d.data.includes(opposite);
+        const reverse=d.control.includes(opposite)||d.data.includes(opposite);
+        const live=data||reverse||d.control.includes(key);
+        const from=box(a),to=box(b);
+        const horizontal=Math.abs(from.y-to.y)<1;
+        const start=horizontal?[from.right,from.y+from.height/2]:[from.x+from.width/2,from.bottom];
+        const end=horizontal?[to.x,to.y+to.height/2]:[to.x+to.width/2,to.top];
+        const local=([x,y])=>[x-bounds.x,y-bounds.y].join(',');
+        const path=reverse?`M${local(end)} L${local(start)}`:`M${local(start)} L${local(end)}`;
+        if (live) { active.add(a); active.add(b) }
+        return `<path class="wire ${live?'active':''} ${data?'data':''}" d="${path}" ${live?'marker-end="url(#'+(data?'dataArr':'arr')+')"':''}/>
+          ${data?`<path d="${path}" class="packet"/>`:''}`;
+      });
+      $('paths').innerHTML=paths.join('');
+      for (const id of Object.keys(actors)) {
+        $('node-'+id).classList.toggle('active',active.has(id));
+        $('node-'+id).setAttribute('aria-pressed',state.inspect===id);
+      }
+    }
+    function renderSide(r,d) {
+      const inspect=state.inspect;
+      const id=inspect||d.actor;
+      const a=actors[id];
+      const snap=state.step===stages.length-1?r.after:r.before;
+      const indicator=(label,present)=>`<div class="between"><span>${label}</span>
+        <b class="${present?'teal':''}">${icon(present?'check':'minus')}${present?'已有':'缺少'}</b></div>`;
+      const speaker = !inspect && id==='worker' ? 'Worker + NPU' : a.name;
+      const status=`<div class="inventory">
+        <small>共享池中的前缀缓存 · ${format(fork)} tokens</small>
+        ${indicator('Attention KV',snap.kv)}${indicator('GDN 状态',snap.gdn)}
+      </div>`;
+      $('explain').classList.toggle('inspect',!!inspect);
+      $('explain').innerHTML=`
+        <div class="between">
+          <span class="tag ${a.color}">${icon(id)}${speaker}</span>
+          <span class="hint">${inspect?'组件职责':`请求 ${r.id}　${state.step+1} / ${stages.length}`}</span>
+        </div>
+        <h2>${inspect?a.job:d.title}</h2>
+        <p>${inspect?a.desc:d.text}</p>
+        ${inspect?`<p>${a.example}</p><div class="between gap"><button class="link" id="back">${icon('back')} 返回流程</button><button class="link" id="locate">看它如何工作 ${icon('right')}</button></div>`:status}`;
+      $('result').textContent=d.result;
+    }
+    function renderBars(series) {
+      const captions=['建立缓存',state.patched?'补存状态':'错过分叉',state.patched?'恢复前缀':'再次重算'];
+      $('bars').innerHTML=series.map((r,i)=>`
+        <button class="summary-row" data-compare="${i}" aria-pressed="${state.request===i}">
+          <span>${r.id} · ${captions[i]}</span>
+          <span class="bar" aria-hidden="true"><i class="reuse" style="width:${r.hit/length*100}%" ${r.hit?'':'hidden'}></i><i></i></span>
+          <span class="value">复用 ${format(r.hit)}　计算 <strong>${format(r.work)}</strong></span>
+        </button>`).join('');
+    }
+    function render() {
+      const series=simulate(state.patched);
+      const r=series[state.request], d=describe(r);
+      $('intro-b').textContent=state.patched?'发现共同开头，补存状态':'共同开头缺少状态';
+      $('intro-c').textContent=state.patched?`复用 ${format(fork)}，只算 ${length-fork} 个 token`:'依旧从头计算';
+      all('[data-request]').forEach((btn,i)=>btn.setAttribute('aria-pressed',i===state.request));
+      all('[data-version]').forEach(btn=>btn.setAttribute('aria-pressed',(btn.dataset.version==='pr')===state.patched));
+      all('[data-stage]').forEach((btn,i)=>{
+        btn.classList.toggle('past',i<state.step);
+        if (i===state.step) btn.setAttribute('aria-current','step');
+        else btn.removeAttribute('aria-current');
+      });
+      $('prev').disabled=position()===0;
+      $('next').disabled=position()===last;
+      $('jump').innerHTML=(state.step<2?'看命中结果':state.step<4?'看写回结果':
+        state.request<2?'进入请求 '+requests[state.request+1]:'从头回顾')+icon('right');
+      renderSide(r,d);
+      drawLinks(d);
+      renderBars(series);
+      syncPlay();
+    }
+    function syncPlay() {
+      $('play').innerHTML=timer?icon('pause')+'暂停':position()===last?icon('reset')+'重播':icon('play')+'播放';
+    }
+    function pause() {
+      clearInterval(timer);
+      timer=null;
+      syncPlay();
+    }
+    function seek(pos,auto=false) {
+      if (!auto || pos>=last) pause();
+      pos=Math.max(0,Math.min(last,pos));
+      state.request=Math.floor(pos/stages.length);
+      state.step=pos%stages.length;
+      state.inspect=null;
+      render();
+    }
+    function play() {
+      if (position()===last) seek(0);
+      if (state.inspect) seek(position());
+      timer=setInterval(()=>seek(position()+1,true),4800/Number($('speed').value));
+      syncPlay();
+    }
+    function togglePlay() { if (timer) pause(); else play() }
+    function syncTheme() {
+      const dark=document.documentElement.dataset.theme==='dark';
+      $('theme').innerHTML=dark?icon('sun')+'浅色模式':icon('moon')+'深色模式';
+    }
+    $('theme').onclick=()=>{
+      const root=document.documentElement;
+      root.dataset.theme=root.dataset.theme==='light'?'dark':'light';
+      try { localStorage.setItem('etk-vis-theme',root.dataset.theme) } catch {}
+      syncTheme();
+    };
+    $('prev').onclick=()=>seek(position()-1);
+    $('next').onclick=()=>seek(position()+1);
+    $('reset').onclick=()=>seek(0);
+    $('play').onclick=togglePlay;
+    $('speed').onchange=()=>{ if (timer) { pause(); play() } };
+    $('jump').onclick=()=>{
+      if (position()===last) seek(0);
+      else if (state.step===4) seek(position()+1);
+      else seek(state.request*stages.length+(state.step<2?2:4));
+    };
+    document.addEventListener('click',event=>{
+      const btn=event.target.closest('button');
+      if (!btn) return;
+      const data=btn.dataset;
+      if (data.version) { state.patched=data.version==='pr'; seek(position()) }
+      if (data.request!==undefined) seek(Number(data.request)*stages.length+state.step);
+      if (data.stage!==undefined) seek(state.request*stages.length+Number(data.stage));
+      if (data.compare!==undefined) {
+        seek(Number(data.compare)*stages.length+2);
+        document.querySelector('.player').scrollIntoView({block:'nearest'});
+        $('bars').children[state.request].focus({preventScroll:true});
+      }
+      if (data.actor) {
+        pause();
+        state.inspect=state.inspect===data.actor?null:data.actor;
+        render();
+      }
+      if (btn.id==='back') seek(position());
+      if (btn.id==='locate') seek(state.request*stages.length+actors[state.inspect].step);
+    });
+    document.addEventListener('keydown',event=>{
+      if (event.altKey||event.ctrlKey||event.metaKey||event.target.closest('input,select,textarea')) return;
+      if (event.key==='ArrowRight'||event.key==='ArrowLeft') {
+        event.preventDefault();
+        seek(position()+(event.key==='ArrowRight'?1:-1));
+      }
+      if (event.code==='Space'&&!event.target.closest('button,a,summary')) {
+        event.preventDefault();
+        if (!event.repeat) togglePlay();
+      }
+      if (event.key==='Escape'&&state.inspect) seek(position());
+    });
+    document.addEventListener('visibilitychange',()=>{ if (document.hidden) pause() });
+    initBoard();
+    syncTheme();
+    render();
+    new ResizeObserver(()=>drawLinks(describe(simulate(state.patched)[state.request]))).observe($('board'));
+  </script>
+</body>
+</html>

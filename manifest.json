@@ -43,6 +43,19 @@
       "tags": ["6 步交互流程", "错层流水线", "预取深度节流", "读租约锁", "地址预建优化"],
       "description": "交互式拆解历史 KV Cache 如何从 Mooncake 外部共享池逐层搬回昇腾 NPU HBM，包含 6 步端到端动画演示、边算边搬的错层重叠流水线、以及地址生成与提前预建优化对比，内置可点击术语词典。",
       "updatedAt": "2026-12-24"
+    },
+    {
+      "id": "ascend_store_hybrid_kv_pool",
+      "name": "Hybrid Model KV Pool",
+      "title": "Hybrid 模型的 KV Pool 执行流程",
+      "module": "KV Pool 调度",
+      "moduleKey": "kv_pool",
+      "file": "./kv_pool/ascend_store_hybrid_kv_pool.html",
+      "hardware": "Ascend NPU + vLLM",
+      "meta": "AscendStore · Full Attention + GDN · 整块传输",
+      "tags": ["5 步流程", "Scheduler", "Coordinator", "Worker", "分叉点缓存"],
+      "description": "跟随三个共享前缀的请求，了解调度器如何安排计算、Coordinator 如何判断命中，以及 Worker 如何回填和写回。切换分叉点缓存策略，观察后续请求可以少算多少。",
+      "updatedAt": "2026-12-24"
     }
   ]
 }
