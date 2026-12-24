@@ -1,0 +1,2559 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>v41f_wv_o_proj 算子流水可视化</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    :root {
+      --background: #f8fafc;
+      --content: #ffffff;
+      --card: #ffffff;
+      --sidebar: #f1f5f9;
+      --border: #cbd5e1;
+      --card-border: #e2e8f0;
+      --foreground: #0f172a;
+      --muted-foreground: #475569;
+      --code-foreground: #1e293b;
+      --primary: #2563eb;
+      --primary-foreground: #ffffff;
+      --chart-1: #2563eb;
+      --chart-2: #d97706;
+      --chart-3: #059669;
+      --chart-4: #7c3aed;
+      --chart-5: #dc2626;
+      --chart-6: #0891b2;
+    }
+    html.dark {
+      --background: #0b1120;
+      --content: #0f172a;
+      --card: #111c33;
+      --sidebar: #0f172a;
+      --border: #283652;
+      --card-border: #1e2a44;
+      --foreground: #f1f5f9;
+      --muted-foreground: #94a3b8;
+      --code-foreground: #e2e8f0;
+      --primary: #3b82f6;
+      --primary-foreground: #ffffff;
+      --chart-1: #3b82f6;
+      --chart-2: #f59e0b;
+      --chart-3: #10b981;
+      --chart-4: #8b5cf6;
+      --chart-5: #ef4444;
+      --chart-6: #06b6d4;
+    }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      font-size: 14px;
+    }
+    .pipe-block {
+      transition: opacity 0.16s ease, filter 0.16s ease, transform 0.16s ease;
+      cursor: pointer;
+    }
+    .pipe-block:hover {
+      filter: brightness(1.12);
+    }
+    .pipe-block.dimmed {
+      opacity: 0.22;
+    }
+    .pipe-block.selected {
+      stroke: var(--foreground);
+      stroke-width: 2.2;
+      filter: brightness(1.15);
+    }
+    .sync-line {
+      transition: opacity 0.16s ease, stroke-width 0.16s ease;
+    }
+    .sync-line.dimmed {
+      opacity: 0.12;
+    }
+    .sync-line.active {
+      opacity: 1;
+      stroke-width: 2.4;
+    }
+    .tab-btn[data-active="true"] {
+      background: var(--primary);
+      color: var(--primary-foreground);
+      border-color: var(--primary);
+    }
+    .mode-btn[data-active="true"] {
+      background: var(--primary);
+      color: var(--primary-foreground);
+      border-color: var(--primary);
+    }
+    .path-btn[data-active="true"] {
+      background: var(--primary);
+      color: var(--primary-foreground);
+      border-color: var(--primary);
+    }
+    @keyframes dashFlow {
+      to { stroke-dashoffset: -24; }
+    }
+    .flow-active {
+      stroke-dasharray: 8 4;
+      animation: dashFlow 0.7s linear infinite;
+    }
+  </style>
+  <script>
+    (function() {
+      const saved = localStorage.getItem("opvis-theme");
+      const prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+      if (saved === "dark" || (!saved && prefersDark)) {
+        document.documentElement.classList.add("dark");
+      }
+    })();
+  </script>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased p-0 m-0">
+  <div class="max-w-7xl mx-auto px-4 py-5 space-y-5 min-w-0">
+
+    <!-- Header -->
+    <header class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 pb-4 border-b border-[var(--border)]">
+      <div class="min-w-0">
+        <div class="flex flex-wrap items-center gap-2">
+          <a href="../index.html" class="px-2 py-0.5 text-xs rounded bg-[var(--card)] border border-[var(--border)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition">← 返回首页</a>
+          <h1 class="text-lg font-semibold tracking-tight">v41f_wv_o_proj 算子流水可视化</h1>
+          <span class="px-2 py-0.5 text-xs font-mono rounded bg-[var(--card)] border border-[var(--border)] text-[var(--muted-foreground)]">
+            __mix__(1, 2) · 32 AIC + 64 AIV
+          </span>
+        </div>
+        <p class="text-xs text-[var(--muted-foreground)] mt-1">
+          融合分组 Wv (8×4096→1024) + 在线 MX32 FP8 量化 + O-proj (8192→5120) · 点击任意流水块查看同步与优化细节
+        </p>
+      </div>
+
+      <!-- Mode Switcher -->
+      <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="选择 M 规模执行模式">
+        <button class="mode-btn px-3 py-1.5 text-xs font-medium rounded-md border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] cursor-pointer transition" data-mode="m128" data-active="true">
+          M ≤ 128 <span class="opacity-75 font-mono">(AIV流式Wv)</span>
+        </button>
+        <button class="mode-btn px-3 py-1.5 text-xs font-medium rounded-md border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] cursor-pointer transition" data-mode="m256">
+          128 &lt; M ≤ 256 <span class="opacity-75 font-mono">(M拆分双缓冲)</span>
+        </button>
+        <button class="mode-btn px-3 py-1.5 text-xs font-medium rounded-md border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] cursor-pointer transition" data-mode="m512">
+          M &gt; 256 <span class="opacity-75 font-mono">(多M-tile)</span>
+        </button>
+      </div>
+          <button id="theme-toggle" class="px-2.5 py-1.5 text-xs font-medium rounded-md border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] cursor-pointer transition shrink-0" title="切换浅色/深色主题">切换主题</button>
+    </header>
+
+    <!-- Compile-Time Config Summary Strip -->
+    <section id="config-strip" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs"></section>
+
+    <!-- Main Navigation Tabs -->
+    <nav class="flex items-center gap-2 overflow-x-auto whitespace-nowrap pb-1" role="tablist">
+      <button class="tab-btn px-3 py-1.5 text-xs font-medium rounded-md border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] cursor-pointer transition" data-tab="timeline" data-active="true">
+        1. AIC / AIV 多管线流水图（严格因果）
+      </button>
+      <button class="tab-btn px-3 py-1.5 text-xs font-medium rounded-md border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] cursor-pointer transition" data-tab="ub2aic">
+        2. UB → AIC 硬件通路详解
+      </button>
+      <button class="tab-btn px-3 py-1.5 text-xs font-medium rounded-md border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] cursor-pointer transition" data-tab="ring">
+        3. 32 核环形错位 &amp; 片上直通
+      </button>
+      <button class="tab-btn px-3 py-1.5 text-xs font-medium rounded-md border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] cursor-pointer transition" data-tab="memory">
+        4. L1 (512KB) &amp; UB (256KB) 内存分区
+      </button>
+    </nav>
+
+    <!-- TAB 1 (Default): Pipeline Timeline -->
+    <section id="panel-timeline" class="space-y-4">
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <div class="flex flex-wrap items-center gap-3 text-xs">
+            <span class="font-medium text-[var(--foreground)]">单核 10 管线因果排程视图（细粒度展开代表块，满足 end(前驱) ≤ start(后继)）</span>
+            <select id="sync-filter" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] text-xs cursor-pointer">
+              <option value="cross">仅显示跨核/跨管线同步（推荐）</option>
+              <option value="blocking">仅显示关键阻塞边（Critical）</option>
+              <option value="all">显示全部依赖边</option>
+              <option value="none">隐藏连线</option>
+            </select>
+          </div>
+          <!-- Legend -->
+          <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--muted-foreground)]">
+            <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm inline-block" style="background:var(--chart-1)"></span>Wv 计算/激活</span>
+            <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm inline-block" style="background:var(--chart-2)"></span>AIV 权重 ND→NZ</span>
+            <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm inline-block" style="background:var(--chart-3)"></span>在线量化 &amp; 直通</span>
+            <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm inline-block" style="background:var(--chart-4)"></span>O-proj 计算/加载</span>
+            <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm inline-block" style="background:var(--chart-5)"></span>同步/Scale常驻</span>
+          </div>
+        </div>
+
+        <!-- SVG Timeline Container -->
+        <div class="w-full overflow-x-auto rounded-lg border border-[var(--card-border)] bg-[var(--background)]">
+          <svg id="timeline-svg" class="block min-w-[1180px] w-full"></svg>
+        </div>
+
+        <!-- Inspector Panel -->
+        <div id="block-inspector" class="rounded-lg border border-[var(--card-border)] bg-[var(--background)] p-3.5 text-xs">
+          <div class="flex flex-col md:flex-row md:items-start md:justify-between gap-3">
+            <div class="space-y-1.5 min-w-0 flex-1">
+              <div class="flex flex-wrap items-center gap-2">
+                <span id="insp-badge" class="px-2 py-0.5 rounded font-mono text-xs font-medium bg-[var(--card)] border border-[var(--border)]">提示</span>
+                <h3 id="insp-title" class="text-sm font-semibold">点击任意流水块，自动高亮其全部前驱阻塞与下游唤醒链路</h3>
+              </div>
+              <p id="insp-desc" class="text-[var(--muted-foreground)] leading-relaxed"></p>
+            </div>
+            <div id="insp-meta" class="grid grid-cols-1 sm:grid-cols-2 gap-2 md:w-[420px] shrink-0"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Phase Highlights -->
+      <div id="mode-notes" class="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs"></div>
+    </section>
+
+    <!-- TAB 2: UB -> AIC Hardware Dataflow -->
+    <section id="panel-ub2aic" class="hidden space-y-4">
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-4">
+        <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-3 pb-3 border-b border-[var(--card-border)]">
+          <div>
+            <h2 class="text-sm font-semibold">Wv 数据如何通过 UB 传入 AIC？（Ascend 950 核内直通 `asc_copy_ub2l1`）</h2>
+            <p class="text-xs text-[var(--muted-foreground)] mt-0.5">
+              昇腾 950 允许 AIV 的 <span class="font-mono text-[var(--foreground)]">PIPE_MTE3</span> 直接调用 <span class="font-mono text-[var(--foreground)]">asc_copy_ub2l1</span> 将片上 UB 数据写入同混合核 AIC 的 L1，无需绕道 GM。Wv 涉及两条 UB→AIC 通路：
+            </p>
+          </div>
+          <div class="flex flex-wrap items-center gap-1.5">
+            <button class="path-btn px-3 py-1.5 text-xs font-medium rounded-md border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] cursor-pointer transition" data-path="wv_weight" data-active="true">
+              通路 A：Wv 权重 B（UB → AIC L1B）
+            </button>
+            <button class="path-btn px-3 py-1.5 text-xs font-medium rounded-md border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] cursor-pointer transition" data-path="wv_mid">
+              通路 B：Wv 输出 mid（L0C → UB → AIC L1A）
+            </button>
+          </div>
+        </div>
+
+        <!-- Stepper Controls -->
+        <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div id="flow-step-pills" class="flex flex-wrap items-center gap-1.5"></div>
+          <div class="flex items-center gap-2">
+            <button id="flow-prev" class="px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--card)] cursor-pointer">← 上一步</button>
+            <button id="flow-play" class="px-3 py-1 rounded border border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] font-medium cursor-pointer">▶ 自动演示</button>
+            <button id="flow-next" class="px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--card)] cursor-pointer">下一步 →</button>
+          </div>
+        </div>
+
+        <!-- Spatial Dataflow SVG -->
+        <div class="w-full overflow-x-auto rounded-lg border border-[var(--card-border)] bg-[var(--background)]">
+          <svg id="ub2aic-svg" class="block min-w-[920px] w-full" viewBox="0 0 1100 410"></svg>
+        </div>
+
+        <!-- Step Explanation + Code Snippet -->
+        <div class="grid grid-cols-1 lg:grid-cols-5 gap-3 text-xs">
+          <div id="flow-explain" class="lg:col-span-3 rounded-lg border border-[var(--card-border)] bg-[var(--background)] p-3.5 space-y-2"></div>
+          <div class="lg:col-span-2 rounded-lg border border-[var(--card-border)] bg-[var(--background)] p-3.5 space-y-1.5">
+            <div class="flex items-center justify-between">
+              <span class="font-semibold text-[var(--foreground)]">对应核心指令 / 同步代码</span>
+              <span id="flow-code-loc" class="font-mono text-[var(--muted-foreground)]"></span>
+            </div>
+            <pre id="flow-code" class="font-mono text-xs text-[var(--code-foreground)] overflow-x-auto leading-relaxed whitespace-pre"></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: 32-Core Ring-Shifted Scheduling -->
+    <section id="panel-ring" class="hidden space-y-4">
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-4">
+        <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-3 pb-3 border-b border-[var(--card-border)]">
+          <div>
+            <h2 class="text-sm font-semibold">32 核环形错位调度：k_block_idx = (core_idx + step_idx) % 32</h2>
+            <p class="text-xs text-[var(--muted-foreground)] mt-0.5">
+              阶段 1 每核产出 256 列 mid（恰好 1 个 BLOCK_K）；阶段 2 按核号错位消费，step 0 自产自销（单 tile 走 UB→L1 直通），其余 step 零热区冲突遍历 L2/GM。
+            </p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            <button id="ring-play" class="px-3 py-1.5 rounded-md border border-[var(--border)] bg-[var(--primary)] text-[var(--primary-foreground)] font-medium cursor-pointer">
+              ▶ 播放步进
+            </button>
+            <label class="inline-flex items-center gap-2 text-[var(--muted-foreground)]">
+              step_idx
+              <input id="ring-step" type="range" min="0" max="31" value="0" class="accent-[var(--primary)] w-32" />
+              <span id="ring-step-label" class="font-mono font-semibold text-[var(--foreground)] w-12">0 / 31</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 items-start">
+          <!-- 32-Core Matrix Grid -->
+          <div class="lg:col-span-2 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span class="font-medium">32 个混合核当前读取的 mid 分块（点击核号可跟踪单核轨迹）</span>
+              <span id="ring-status-pill" class="px-2 py-0.5 rounded font-mono text-xs border border-[var(--border)] bg-[var(--background)]"></span>
+            </div>
+            <div id="core-grid" class="grid grid-cols-4 sm:grid-cols-8 gap-1.5"></div>
+
+            <!-- Mid Tensor Strip -->
+            <div class="pt-2 space-y-1.5">
+              <div class="flex items-center justify-between text-xs text-[var(--muted-foreground)]">
+                <span>中间张量 mid [M, 8192] = 8 组 × 4 块（每块 256 列，NZ 存储）</span>
+                <span class="font-mono">每块宽度 = BLOCK_K = 256</span>
+              </div>
+              <div id="mid-strip" class="grid grid-cols-8 sm:grid-cols-16 gap-1"></div>
+            </div>
+          </div>
+
+          <!-- Selected Core Detail + Split Sync Diagram -->
+          <div class="space-y-3">
+            <div id="core-detail" class="rounded-lg border border-[var(--card-border)] bg-[var(--background)] p-3.5 text-xs space-y-2"></div>
+
+            <div class="rounded-lg border border-[var(--card-border)] bg-[var(--background)] p-3.5 text-xs space-y-2">
+              <div class="font-semibold text-[var(--foreground)]">单 Tile 交界处：Half-K 拆分核间同步</div>
+              <ol class="space-y-1.5 text-[var(--muted-foreground)] list-decimal pl-4 leading-relaxed">
+                <li><span class="text-[var(--foreground)] font-medium">Half 0 量化完成</span>：AIV 通过 <span class="font-mono">UB→L1</span> 直写本核 <span class="font-mono">l1a_o[0][0..127]</span>，并同步写 GM。</li>
+                <li><span class="text-[var(--foreground)] font-medium">发射 Step 0 Half 0 MAD</span>：AIC 无需等全局 barrier，立刻在 L0C 开算。</li>
+                <li><span class="text-[var(--foreground)] font-medium">重叠 Sync(0) + 预取 Step 1 Half 0</span>：发完 Half 0 MAD 后立即 <span class="font-mono">sync_mid_stored(0)</span>，与 Half 1 量化并行，接着预取邻居核的 Half 0。</li>
+                <li><span class="text-[var(--foreground)] font-medium">Step 1 同步 Half 1</span>：进入 Step 1 时再做 <span class="font-mono">sync_mid_stored(1)</span> 并加载邻居核 Half 1，彻底隐藏全局同步气泡。</li>
+              </ol>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: L1 & UB Memory Layout -->
+    <section id="panel-memory" class="hidden space-y-4">
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <!-- L1 Memory Card -->
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-4">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <h2 class="text-sm font-semibold">AIC L1 Buffer 静态分区（总容量 512 KB）</h2>
+              <p class="text-xs text-[var(--muted-foreground)] mt-0.5">底部 40 KB 永久常驻 o_sf，上部空间在 Wv 与 O-proj 两阶段无缝复用</p>
+            </div>
+            <span id="l1-badge" class="px-2 py-0.5 rounded font-mono text-xs bg-[var(--background)] border border-[var(--border)]"></span>
+          </div>
+
+          <div class="space-y-3">
+            <div class="space-y-1.5">
+              <div class="flex justify-between text-xs">
+                <span class="font-medium">阶段 1：Wv 布局</span>
+                <span id="l1-wv-total" class="font-mono text-[var(--muted-foreground)]"></span>
+              </div>
+              <div id="l1-wv-bar" class="w-full h-10 rounded-lg overflow-hidden flex border border-[var(--border)] bg-[var(--background)]"></div>
+              <div id="l1-wv-legend" class="flex flex-wrap gap-2 text-xs"></div>
+            </div>
+
+            <div class="space-y-1.5 pt-2 border-t border-[var(--card-border)]">
+              <div class="flex justify-between text-xs">
+                <span class="font-medium">阶段 2：O-proj 布局（复用 40 KB 以上空间）</span>
+                <span id="l1-o-total" class="font-mono text-[var(--muted-foreground)]"></span>
+              </div>
+              <div id="l1-o-bar" class="w-full h-10 rounded-lg overflow-hidden flex border border-[var(--border)] bg-[var(--background)]"></div>
+              <div id="l1-o-legend" class="flex flex-wrap gap-2 text-xs"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- UB Memory Card -->
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-4">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <h2 class="text-sm font-semibold">单 AIV UB Buffer 静态分区（总容量 256 KB）</h2>
+              <p class="text-xs text-[var(--muted-foreground)] mt-0.5">低区复用于 Wv 权重与 Epilogue 量化，高区专用于 O-proj 权重预取，物理隔离零冲突</p>
+            </div>
+            <span id="ub-badge" class="px-2 py-0.5 rounded font-mono text-xs bg-[var(--background)] border border-[var(--border)]"></span>
+          </div>
+
+          <div class="space-y-3">
+            <div class="space-y-1.5">
+              <div class="flex justify-between text-xs">
+                <span class="font-medium">视图 A：Wv 权重搬运 + O-proj 预取重叠</span>
+                <span id="ub-wv-total" class="font-mono text-[var(--muted-foreground)]"></span>
+              </div>
+              <div id="ub-wv-bar" class="w-full h-10 rounded-lg overflow-hidden flex border border-[var(--border)] bg-[var(--background)]"></div>
+              <div id="ub-wv-legend" class="flex flex-wrap gap-2 text-xs"></div>
+            </div>
+
+            <div class="space-y-1.5 pt-2 border-t border-[var(--card-border)]">
+              <div class="flex justify-between text-xs">
+                <span class="font-medium">视图 B：Epilogue 在线量化 + O-proj 预取重叠</span>
+                <span id="ub-epi-total" class="font-mono text-[var(--muted-foreground)]"></span>
+              </div>
+              <div id="ub-epi-bar" class="w-full h-10 rounded-lg overflow-hidden flex border border-[var(--border)] bg-[var(--background)]"></div>
+              <div id="ub-epi-legend" class="flex flex-wrap gap-2 text-xs"></div>
+            </div>
+          </div>
+
+          <div class="rounded-lg border border-[var(--card-border)] bg-[var(--background)] p-3 text-xs text-[var(--muted-foreground)] leading-relaxed">
+            <span class="font-semibold text-[var(--foreground)]">关键技巧：</span>
+            NZ 缓冲区采用奇数行步长 <span class="font-mono">pitch_rows = num_rows | 1</span>（如 129、81、257），额外 1 行仅占位不写，彻底消除向量转置时的 UB Bank Conflict；同时 <span class="font-mono">vf_quantize_mid</span> 原地复用 BF16 输入区存放 FP8 ND 结果，节省 50% 中间缓冲。
+          </div>
+        </div>
+      </div>
+
+      <!-- L0 Buffers & Output Alignment Card -->
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+        <div class="rounded-lg border border-[var(--card-border)] bg-[var(--background)] p-3 space-y-1">
+          <div class="font-semibold text-[var(--foreground)]">L0A (64KB) / L0B (64KB) 双缓冲</div>
+          <p class="text-[var(--muted-foreground)] leading-relaxed">
+            `kNumL0Stages = 2`，`MAD_K = 128`。在 Wv 阶段（`BLOCK_N_WV = 256` 拆 2 个 `MAD_N_WV = 128`），仅在 `cd_stage_idx == 0` 时搬运 L0A，第二半直接复用 L0A 激活与 Scale，搬运量减半。
+          </p>
+        </div>
+        <div class="rounded-lg border border-[var(--card-border)] bg-[var(--background)] p-3 space-y-1">
+          <div class="font-semibold text-[var(--foreground)]">L0C (256KB) 累加器</div>
+          <p class="text-[var(--muted-foreground)] leading-relaxed">
+            Wv 阶段分配 2 个 `BLOCK_M × 128` FP32 累加块（`cd_stage_idx = 0, 1`）；O-proj 阶段分配 1 个 `BLOCK_M × 160` 块。仅 K 末步设 `ENABLE_UPDATE`，其余 `ENABLE_KEEP`。
+          </p>
+        </div>
+        <div class="rounded-lg border border-[var(--card-border)] bg-[var(--background)] p-3 space-y-1">
+          <div class="font-semibold text-[var(--foreground)]">L2 Sector (128B) 对齐写回</div>
+          <p class="text-[var(--muted-foreground)] leading-relaxed">
+            每核写回 160 BF16 = 320B（5 个 64B Cache Line）。奇数核起始地址位于 64B 偏移，先写 32 列（64B）对齐到 128B 边界，再写剩余 128 列（256B），消除非对齐写放大。
+          </p>
+        </div>
+      </div>
+    </section>
+
+  </div>
+
+  <script>
+    const MODES = {
+      m128: {
+        label: 'M ≤ 128（示例 M = 128）',
+        sampleM: 128,
+        blockM: 128,
+        singleMBlock: true,
+        aivStreamsWv: true,
+        splitMidM: false,
+        numL1StagesWv: 4,
+        numEpiStages: 1,
+        numWvStagesUB: 2,
+        epiM: 128,
+        l2CtrlB: 'NOTALLOC_KEEP',
+        summary: [
+          { k: 'BLOCK_M / M-Tiles', v: '128 / 1 tile' },
+          { k: 'kAIVStreamsWv', v: 'true (MTE2-bound)' },
+          { k: 'kSplitMidM', v: 'false (AIV按列分)' },
+          { k: 'L1 Stages (Wv/O)', v: '4 / 4' },
+          { k: 'Step 0 传输路径', v: 'UB → L1A 片上直通' },
+          { k: '权重 L2 策略', v: 'NOTALLOC_KEEP' },
+        ],
+        notes: [
+          {
+            title: '① Wv 阶段：AIV 全程卸载权重搬运',
+            body: 'M ≤ 128 时算子偏 MTE2 带宽受限。两个 AIV 各负责 128 行 Wv 权重（GM→UB→NZ→L1B，4-stage L1），释放 AIC MTE2 专心加载激活 X 与 4-K-block 合并的 Scale。'
+          },
+          {
+            title: '② 交界区：提前预取 O 权重 + Half-K 直通',
+            body: 'AIV 在 Wv 最后 2 个 K 块时即利用 MTE2 空窗启动 O-proj 权重预取。AIV0/AIV1 分别量化 Half 0/Half 1，经 UB→L1 直接喂给本核 Step 0，同时写 GM。'
+          },
+          {
+            title: '③ O-proj 阶段：拆分同步隐藏气泡',
+            body: 'AIC 刚发完 Step 0 Half 0 的 MAD 就执行 sync_mid_stored(0) 并提前拉取 Step 1 Half 0，与他核 Half 1 量化完全并行；进入 Step 1 再同步 Half 1。'
+          }
+        ],
+        lanes: [
+          { id: 'aic_mte2', group: 'AIC', name: 'AIC MTE2', sub: 'GM→L1' },
+          { id: 'aic_mte1', group: 'AIC', name: 'AIC MTE1', sub: 'L1→L0' },
+          { id: 'aic_m',    group: 'AIC', name: 'AIC Cube', sub: 'PIPE_M' },
+          { id: 'aic_fix',  group: 'AIC', name: 'AIC FIX',  sub: 'L0C出栈' },
+          { id: 'aiv0_m2',  group: 'AIV0', name: 'AIV0 MTE2', sub: 'GM→UB' },
+          { id: 'aiv0_v',   group: 'AIV0', name: 'AIV0 Vec',  sub: 'PIPE_V' },
+          { id: 'aiv0_m3',  group: 'AIV0', name: 'AIV0 MTE3', sub: 'UB→L1/GM' },
+          { id: 'aiv1_m2',  group: 'AIV1', name: 'AIV1 MTE2', sub: 'GM→UB' },
+          { id: 'aiv1_v',   group: 'AIV1', name: 'AIV1 Vec',  sub: 'PIPE_V' },
+          { id: 'aiv1_m3',  group: 'AIV1', name: 'AIV1 MTE3', sub: 'UB→L1/GM' },
+        ],
+        l1: {
+          wv: [
+            { name: 'l1_sfb_o (常驻)', kb: 40, color: 'var(--chart-5)' },
+            { name: 'l1a_wv (4×32K)', kb: 128, color: 'var(--chart-1)' },
+            { name: 'l1b_wv (4×64K)', kb: 256, color: 'var(--chart-2)' },
+            { name: 'l1_sfa_wv', kb: 8, color: 'var(--chart-3)' },
+            { name: 'l1_sfb_wv', kb: 16, color: 'var(--chart-4)' },
+          ],
+          o: [
+            { name: 'l1_sfb_o (常驻)', kb: 40, color: 'var(--chart-5)' },
+            { name: 'l1_sfa_o (4×1K)', kb: 4, color: 'var(--chart-3)' },
+            { name: 'l1a_o (4×32K)', kb: 128, color: 'var(--chart-4)' },
+            { name: 'l1b_o (4×40K)', kb: 160, color: 'var(--chart-2)' },
+          ]
+        },
+        ub: {
+          baseKB: 128.5,
+          wv: [
+            { name: 'ub_wv_raw (2×32K)', kb: 64, color: 'var(--chart-2)' },
+            { name: 'ub_wv_nz (2×32.25K)', kb: 64.5, color: 'var(--chart-1)' },
+            { name: 'ub_o_raw (2×20K)', kb: 40, color: 'var(--chart-4)' },
+            { name: 'ub_o_nz (3×20.25K)', kb: 60.75, color: 'var(--chart-5)' },
+          ],
+          epi: [
+            { name: 'ub_epi_bf16 (1×32K)', kb: 32, color: 'var(--chart-3)' },
+            { name: 'ub_epi_nz (1×16.1K)', kb: 16.125, color: 'var(--chart-1)' },
+            { name: 'ub_epi_sf', kb: 0.5, color: 'var(--chart-5)' },
+            { name: '空闲 (到 kORegionBase)', kb: 79.875, color: 'var(--border)', muted: true },
+            { name: 'ub_o_raw (2×20K)', kb: 40, color: 'var(--chart-4)' },
+            { name: 'ub_o_nz (3×20.25K)', kb: 60.75, color: 'var(--chart-5)' },
+          ]
+        }
+      },
+
+      m256: {
+        label: '128 < M ≤ 256（示例 M = 256）',
+        sampleM: 256,
+        blockM: 256,
+        singleMBlock: true,
+        aivStreamsWv: false,
+        splitMidM: true,
+        numL1StagesWv: 3,
+        numEpiStages: 2,
+        numWvStagesUB: 1,
+        epiM: 128,
+        l2CtrlB: 'NOTALLOC_KEEP',
+        summary: [
+          { k: 'BLOCK_M / M-Tiles', v: '256 / 1 tile' },
+          { k: 'kAIVStreamsWv', v: 'false (Cube-bound)' },
+          { k: 'kSplitMidM', v: 'true (M对半拆2 AIV)' },
+          { k: 'L1 Stages (Wv/O)', v: '3 / 4' },
+          { k: 'Epilogue UB Stages', v: '2-stage (kEpiM=128)' },
+          { k: 'Step 0 传输路径', v: 'UB → L1A 片上直通' },
+        ],
+        notes: [
+          {
+            title: '① Wv 阶段：Cube-bound，AIC 自载权重',
+            body: 'M > 128 时算力为主瓶颈。AIV 仅预热 k0 块隐藏冷启动，k1..k15 由 AIC 自行流式加载（3-stage L1），避免 AIV 总线争抢。'
+          },
+          {
+            title: '② Epilogue 按 M 对半拆给 2 个 AIV',
+            body: '为防止 256 行 BF16 撑爆 UB 并加速单列块产出，AIV0 处理前 128 行、AIV1 处理后 128 行，采用 2-stage Epilogue 缓冲先协算 Half 0、再协算 Half 1。'
+          },
+          {
+            title: '③ kOPrefetchStartSlot 唤醒 + Half-K 拆分同步',
+            body: 'Wv 末块时 AIC 通过 kOPrefetchStartSlot 唤醒空闲 AIV 提前拉取 O 权重；两 AIV 协作产出 Half 0 后双路直通 L1A，依然享受零气泡 Step 0 启动。'
+          }
+        ],
+        lanes: [
+          { id: 'aic_mte2', group: 'AIC', name: 'AIC MTE2', sub: 'GM→L1' },
+          { id: 'aic_mte1', group: 'AIC', name: 'AIC MTE1', sub: 'L1→L0' },
+          { id: 'aic_m',    group: 'AIC', name: 'AIC Cube', sub: 'PIPE_M' },
+          { id: 'aic_fix',  group: 'AIC', name: 'AIC FIX',  sub: 'L0C出栈' },
+          { id: 'aiv0_m2',  group: 'AIV0', name: 'AIV0 MTE2', sub: 'GM→UB' },
+          { id: 'aiv0_v',   group: 'AIV0', name: 'AIV0 Vec',  sub: 'PIPE_V' },
+          { id: 'aiv0_m3',  group: 'AIV0', name: 'AIV0 MTE3', sub: 'UB→L1/GM' },
+          { id: 'aiv1_m2',  group: 'AIV1', name: 'AIV1 MTE2', sub: 'GM→UB' },
+          { id: 'aiv1_v',   group: 'AIV1', name: 'AIV1 Vec',  sub: 'PIPE_V' },
+          { id: 'aiv1_m3',  group: 'AIV1', name: 'AIV1 MTE3', sub: 'UB→L1/GM' },
+        ],
+        l1: {
+          wv: [
+            { name: 'l1_sfb_o (常驻)', kb: 40, color: 'var(--chart-5)' },
+            { name: 'l1a_wv (3×64K)', kb: 192, color: 'var(--chart-1)' },
+            { name: 'l1b_wv (3×64K)', kb: 192, color: 'var(--chart-2)' },
+            { name: 'l1_sfa_wv', kb: 16, color: 'var(--chart-3)' },
+            { name: 'l1_sfb_wv', kb: 16, color: 'var(--chart-4)' },
+          ],
+          o: [
+            { name: 'l1_sfb_o (常驻)', kb: 40, color: 'var(--chart-5)' },
+            { name: 'l1_sfa_o (4×2K)', kb: 8, color: 'var(--chart-3)' },
+            { name: 'l1a_o (4×64K)', kb: 256, color: 'var(--chart-4)' },
+            { name: 'l1b_o (4×40K)', kb: 160, color: 'var(--chart-2)' },
+          ]
+        },
+        ub: {
+          baseKB: 97.25,
+          wv: [
+            { name: 'ub_wv_raw (1×32K)', kb: 32, color: 'var(--chart-2)' },
+            { name: 'ub_wv_nz (1×32.25K)', kb: 32.25, color: 'var(--chart-1)' },
+            { name: '低区空闲', kb: 33, color: 'var(--border)', muted: true },
+            { name: 'ub_o_raw (2×20K)', kb: 40, color: 'var(--chart-4)' },
+            { name: 'ub_o_nz (3×20.25K)', kb: 60.75, color: 'var(--chart-5)' },
+          ],
+          epi: [
+            { name: 'ub_epi_bf16 (2×32K)', kb: 64, color: 'var(--chart-3)' },
+            { name: 'ub_epi_nz (2×16.1K)', kb: 32.25, color: 'var(--chart-1)' },
+            { name: 'ub_epi_sf (2×0.5K)', kb: 1, color: 'var(--chart-5)' },
+            { name: 'ub_o_raw (2×20K)', kb: 40, color: 'var(--chart-4)' },
+            { name: 'ub_o_nz (3×20.25K)', kb: 60.75, color: 'var(--chart-5)' },
+          ]
+        }
+      },
+
+      m512: {
+        label: 'M > 256（示例 M = 512，2 个 M-tile）',
+        sampleM: 512,
+        blockM: 256,
+        singleMBlock: false,
+        aivStreamsWv: false,
+        splitMidM: false,
+        numL1StagesWv: 3,
+        numEpiStages: 1,
+        numWvStagesUB: 1,
+        epiM: 256,
+        l2CtrlB: 'NORMAL_FIRST_VICTIM',
+        summary: [
+          { k: 'BLOCK_M / M-Tiles', v: '256 / 2+ tiles' },
+          { k: 'kAIVStreamsWv', v: 'false (Cube-bound)' },
+          { k: 'kSplitMidM', v: 'false (AIV按列分)' },
+          { k: 'L1 Stages (Wv/O)', v: '3 / 4' },
+          { k: '交界同步方式', v: '末 M-tile 后全局 sync' },
+          { k: '权重 L2 策略', v: 'NORMAL_FIRST_VICTIM' },
+        ],
+        notes: [
+          {
+            title: '① 多 M-tile 复用权重（L2 缓存保留）',
+            body: '由于多个 M-tile 会反复读取同一份 Wv 和 O 权重，权重 L2 缓存策略自动切换为 NORMAL_FIRST_VICTIM，在 L2 中保留权重提升命中率。'
+          },
+          {
+            title: '② M-tile 间 Epilogue 与下一 M-tile 计算重叠',
+            body: 'AIC 完成 M-tile 0 的 Wv 后发给 AIV 量化写回 GM，同时 AIC 立即开始算 M-tile 1 的 Wv，Epilogue 量化完全被下一个 M-tile 的 Cube 计算隐藏。'
+          },
+          {
+            title: '③ 统一核间同步 + 连续跨 M-tile O 权重流',
+            body: '最后一个 M-tile 量化写回 GM 后执行一次全局 sync_mid_stored，随后 AIV 连续无停顿流式推送 num_m_tiles × 32 步 O 权重（l1_sfb_o 全程常驻 L1）。'
+          }
+        ],
+        lanes: [
+          { id: 'aic_mte2', group: 'AIC', name: 'AIC MTE2', sub: 'GM→L1' },
+          { id: 'aic_mte1', group: 'AIC', name: 'AIC MTE1', sub: 'L1→L0' },
+          { id: 'aic_m',    group: 'AIC', name: 'AIC Cube', sub: 'PIPE_M' },
+          { id: 'aic_fix',  group: 'AIC', name: 'AIC FIX',  sub: 'L0C出栈' },
+          { id: 'aiv0_m2',  group: 'AIV0', name: 'AIV0 MTE2', sub: 'GM→UB' },
+          { id: 'aiv0_v',   group: 'AIV0', name: 'AIV0 Vec',  sub: 'PIPE_V' },
+          { id: 'aiv0_m3',  group: 'AIV0', name: 'AIV0 MTE3', sub: 'UB→L1/GM' },
+          { id: 'aiv1_m2',  group: 'AIV1', name: 'AIV1 MTE2', sub: 'GM→UB' },
+          { id: 'aiv1_v',   group: 'AIV1', name: 'AIV1 Vec',  sub: 'PIPE_V' },
+          { id: 'aiv1_m3',  group: 'AIV1', name: 'AIV1 MTE3', sub: 'UB→L1/GM' },
+        ],
+        l1: {
+          wv: [
+            { name: 'l1_sfb_o (常驻)', kb: 40, color: 'var(--chart-5)' },
+            { name: 'l1a_wv (3×64K)', kb: 192, color: 'var(--chart-1)' },
+            { name: 'l1b_wv (3×64K)', kb: 192, color: 'var(--chart-2)' },
+            { name: 'l1_sfa_wv', kb: 16, color: 'var(--chart-3)' },
+            { name: 'l1_sfb_wv', kb: 16, color: 'var(--chart-4)' },
+          ],
+          o: [
+            { name: 'l1_sfb_o (常驻)', kb: 40, color: 'var(--chart-5)' },
+            { name: 'l1_sfa_o (4×2K)', kb: 8, color: 'var(--chart-3)' },
+            { name: 'l1a_o (4×64K)', kb: 256, color: 'var(--chart-4)' },
+            { name: 'l1b_o (4×40K)', kb: 160, color: 'var(--chart-2)' },
+          ]
+        },
+        ub: {
+          baseKB: 97.125,
+          wv: [
+            { name: 'ub_wv_raw (1×32K)', kb: 32, color: 'var(--chart-2)' },
+            { name: 'ub_wv_nz (1×32.25K)', kb: 32.25, color: 'var(--chart-1)' },
+            { name: '低区空闲', kb: 32.875, color: 'var(--border)', muted: true },
+            { name: 'ub_o_raw (2×20K)', kb: 40, color: 'var(--chart-4)' },
+            { name: 'ub_o_nz (3×20.25K)', kb: 60.75, color: 'var(--chart-5)' },
+          ],
+          epi: [
+            { name: 'ub_epi_bf16 (1×64K)', kb: 64, color: 'var(--chart-3)' },
+            { name: 'ub_epi_nz (1×32.1K)', kb: 32.125, color: 'var(--chart-1)' },
+            { name: 'ub_epi_sf (1×1K)', kb: 1, color: 'var(--chart-5)' },
+            { name: 'ub_o_raw (2×20K)', kb: 40, color: 'var(--chart-4)' },
+            { name: 'ub_o_nz (3×20.25K)', kb: 60.75, color: 'var(--chart-5)' },
+          ]
+        }
+      }
+    };
+
+    let currentMode = 'm128';
+    let selectedBlockId = null;
+    let syncFilter = 'cross';
+    let ringStep = 0;
+    let selectedCore = 0;
+    let ringTimer = null;
+    let currentFlowPath = 'wv_weight';
+    let flowStep = 0;
+    let flowTimer = null;
+    let cachedSchedule = null;
+
+    // -------------------------------------------------------------------------
+    // Strict Discrete-Event Causal Scheduler (guarantees end(pred) <= start(succ))
+    // -------------------------------------------------------------------------
+    function scheduleOps(rawOps) {
+      const laneFree = {};
+      const byId = {};
+      const blocks = [];
+      const edges = [];
+
+      for (const op of rawOps) {
+        const laneReady = laneFree[op.lane] || 0;
+        let maxDepEnd = 0;
+        const resolvedDeps = (op.deps || []).map(d => {
+          const id = typeof d === 'string' ? d : d.id;
+          const label = typeof d === 'string' ? '' : (d.label || '');
+          const pred = byId[id];
+          if (!pred) throw new Error(`Unknown dependency: ${id} for ${op.id}`);
+          if (pred.end > maxDepEnd) maxDepEnd = pred.end;
+          return { pred, label };
+        });
+
+        const start = Math.max(laneReady, maxDepEnd);
+        const end = start + op.dur;
+        laneFree[op.lane] = end;
+
+        const scheduled = {
+          ...op,
+          start,
+          end,
+          laneReady,
+          preds: [],
+          succs: []
+        };
+        byId[op.id] = scheduled;
+        blocks.push(scheduled);
+
+        for (const { pred, label } of resolvedDeps) {
+          const isCrossCore = pred.lane.slice(0, 4) !== op.lane.slice(0, 4);
+          const isCrossLane = pred.lane !== op.lane;
+          const isBlocking = (pred.end === start) && (pred.end > laneReady || isCrossCore);
+          const edge = {
+            from: pred.id,
+            to: op.id,
+            fromLane: pred.lane,
+            toLane: op.lane,
+            label,
+            isCrossCore,
+            isCrossLane,
+            isBlocking
+          };
+          edges.push(edge);
+          scheduled.preds.push({ id: pred.id, label: pred.label, end: pred.end, syncLabel: label, isBlocking });
+          pred.succs.push({ id: op.id, label: op.label, start, syncLabel: label, isBlocking });
+        }
+      }
+
+      const maxEnd = blocks.reduce((m, b) => Math.max(m, b.end), 1);
+      return { blocks, byId, edges, maxEnd };
+    }
+
+    function buildCausalTimeline(mode) {
+      const ops = [];
+      const push = (op) => ops.push(op);
+
+      if (mode === 'm128') {
+        // Representative Wv K-blocks: k0, k1, k2 (4-stage ramp up) + k15 (final K-block)
+        const wvKs = [
+          { tag: 'k0', slot: 0, sf: true, note: '首块冷启动：AIC MTE1 必须等 AIV0/AIV1 通过 ub2l1 写完 l1b_wv[0] 才能开始搬运 L0B！' },
+          { tag: 'k1', slot: 1, sf: false, note: '流水已起：AIV 提前备好 l1b_wv[1]，AIC MTE1 在 k0 后无缝接力 k1。' },
+          { tag: 'k2', slot: 2, sf: false, note: '4-stage 稳态运行（省略 k3..k14 重复稳态步），各管线完全并行无气泡。' },
+          { tag: 'k15', slot: 3, sf: false, note: 'Wv 末块（K=4096 的第 16 块）：MAD 末步置 ENABLE_UPDATE，释放 L0C 给 PIPE_FIX。' }
+        ];
+
+        for (let idx = 0; idx < wvKs.length; idx++) {
+          const { tag, slot, sf, note } = wvKs[idx];
+          const isLast = tag === 'k15';
+          const prevAicM1 = idx > 0 ? `m1_wv_${wvKs[idx - 1].tag}` : null;
+
+          // AIV0 & AIV1 load Wv weight halves -> ND->NZ -> ub2l1 into l1b_wv[slot]
+          for (const sub of [0, 1]) {
+            const p = `v${sub}`;
+            const rows = sub === 0 ? '0..127' : '128..255';
+            push({
+              id: `${p}_m2_${tag}`, lane: `ai${p}_m2`, dur: 14, deps: [],
+              color: 'var(--chart-2)', label: `Wv ${tag}`, stage: 'Wv 权重卸载',
+              slot: `kWvRawFull[${idx % 2}]`, code: 'L434-439',
+              desc: `AIV${sub} 加载 Wv 权重行 [${rows}] 的 ${tag} 块（128×256 ND）到 ub_wv_raw。`
+            });
+            push({
+              id: `${p}_v_${tag}`, lane: `ai${p}_v`, dur: 14,
+              deps: [{ id: `${p}_m2_${tag}`, label: 'RawFull' }],
+              color: 'var(--chart-2)', label: `NZ ${tag}`, stage: 'Wv ND→NZ',
+              slot: `kWvNZFull[${idx % 2}] (pitch=129)`, code: 'L479-481',
+              desc: `AIV${sub} 执行 vf_nd_to_nz<128,256> 重排 ${tag} 为 8 列 NZ 分形（pitch=129 消除 UB Bank 冲突）。`
+            });
+            push({
+              id: `${p}_m3_${tag}`, lane: `ai${p}_m3`, dur: 12,
+              deps: [{ id: `${p}_v_${tag}`, label: 'NZFull' }],
+              color: 'var(--chart-2)', label: `ub2l1 ${tag}`, stage: 'UB→AIC L1B',
+              slot: `kWvL1BSlotBase+${slot}`, code: 'L492-495',
+              desc: `AIV${sub} 调用 asc_copy_ub2l1（nBurst=8, len=128, srcGap=1, dstGap=128）将 ${tag} 写入 AIC l1b_wv[${slot}]，完成后发 kWvL1BSlotBase+${slot} 解除 AIC MTE1 阻塞！`
+            });
+          }
+
+          // AIC MTE2 loads activation X + optional chunked SF
+          push({
+            id: `a_wv_${tag}`, lane: 'aic_mte2', dur: sf ? 18 : 14, deps: [],
+            color: 'var(--chart-1)', label: sf ? `X ${tag}+SF` : `X ${tag}`, stage: 'Wv 激活加载',
+            slot: sf ? 'kWvL1Full + kWvSFFull' : `kWvL1Full[${slot}]`, code: 'L246-255',
+            desc: `AIC MTE2 只拉取激活 X ${tag}${sf ? ' 及 4-K-block 合并 Scale' : ''}，权重 B 已完全卸载给双 AIV。`
+          });
+
+          // AIC MTE1 strictly waits for BOTH AIV0 & AIV1 ub2l1 AND AIC MTE2 X!
+          push({
+            id: `m1_wv_${tag}`, lane: 'aic_mte1', dur: 18,
+            deps: [
+              { id: `a_wv_${tag}`, label: 'L1A Full' },
+              { id: `v0_m3_${tag}`, label: `Wv L1B[${slot}] V0` },
+              { id: `v1_m3_${tag}`, label: `Wv L1B[${slot}] V1` }
+            ],
+            color: 'var(--chart-1)', label: `L0 ${tag}[s${slot}]`, stage: 'Wv L1→L0',
+            slot: `wait kWvL1BSlotBase+${slot}`, code: 'L270-298',
+            desc: `${note} 仅在 cd=0 时搬运 L0A，cd=1 直接复用 L0A，减少一半搬运。完成后发回 kWvL1BSlotBase+${slot} 归还槽位。`
+          });
+
+          push({
+            id: `c_wv_${tag}`, lane: 'aic_m', dur: 20,
+            deps: [{ id: `m1_wv_${tag}`, label: 'L0Full' }],
+            color: 'var(--chart-1)', label: `MAD ${tag}`, stage: 'Wv Cube',
+            slot: isLast ? 'ENABLE_UPDATE' : 'ENABLE_KEEP', code: 'L291-295',
+            desc: isLast ? 'Wv 末块 MAD：完成后置 ENABLE_UPDATE，释放 L0C[0/1] 给 PIPE_FIX。' : `Wv ${tag} 块 128×256 FP8×FP8 累加。`
+          });
+        }
+
+        // At k15 end: AIC loads o_sf (pinned in L1); AIVs prefetch O weights S0, S1 immediately after k15!
+        push({
+          id: 'a_osfb', lane: 'aic_mte2', dur: 18,
+          deps: [{ id: 'a_wv_k15', label: 'Wv末块后' }],
+          color: 'var(--chart-5)', label: 'o_sf 常驻', stage: 'O Scale 常驻',
+          slot: 'kOSFBFull (L1底部40KB)', code: 'L262-263',
+          desc: '提前将整块 O-proj B-scale (160×128 int16 = 40KB) 拉入 L1 底部永久常驻。'
+        });
+
+        // AIC FIX emits H0 -> AIV0, H1 -> AIV1 after MAD k15 completes
+        push({
+          id: 'f_wv0', lane: 'aic_fix', dur: 14,
+          deps: [{ id: 'c_wv_k15', label: 'L0C[0]就绪' }],
+          color: 'var(--chart-3)', label: 'H0→UB0', stage: 'L0C→UB',
+          slot: 'kWvEpilogueSlot (AIV0)', code: 'L307-308',
+          desc: '将 L0C[0]（前 128 列 BF16）直接搬入 AIV0 UB，不经过 GM。'
+        });
+        push({
+          id: 'f_wv1', lane: 'aic_fix', dur: 14,
+          deps: [{ id: 'c_wv_k15', label: 'L0C[1]就绪' }],
+          color: 'var(--chart-3)', label: 'H1→UB1', stage: 'L0C→UB',
+          slot: 'kWvEpilogueSlot (AIV1)', code: 'L307-308',
+          desc: '将 L0C[1]（后 128 列 BF16）直接搬入 AIV1 UB。'
+        });
+
+        // AIV0 & AIV1: prefetch O S0/S1 -> prestage O S0/S1 NZ -> ub2l1 O S0/S1 (after L1 handoff) -> quantize H0/H1 -> direct L1A + GM
+        for (const sub of [0, 1]) {
+          const p = `v${sub}`;
+          const hLabel = sub === 0 ? 'H0' : 'H1';
+          const fixId = sub === 0 ? 'f_wv0' : 'f_wv1';
+          push({
+            id: `${p}_m2_os0`, lane: `ai${p}_m2`, dur: 14,
+            deps: [{ id: `${p}_v_k15`, label: '释放Raw' }],
+            color: 'var(--chart-2)', label: 'O S0', stage: 'O 权重预取',
+            slot: 'ub_o_raw[0] (高区独立)', code: 'L486-488',
+            desc: `Wv 末块空窗顺势预取 O-proj Step 0 权重（80×256）到 UB 高区，与低区量化零冲突！`
+          });
+          push({
+            id: `${p}_m2_os1`, lane: `ai${p}_m2`, dur: 14,
+            deps: [{ id: `${p}_m2_os0`, label: '' }],
+            color: 'var(--chart-2)', label: 'O S1', stage: 'O 权重预取',
+            slot: 'ub_o_raw[1]', code: 'L486-488',
+            desc: `继续预取 O-proj Step 1 权重到 UB 高区双缓冲。`
+          });
+          push({
+            id: `${p}_v_os0`, lane: `ai${p}_v`, dur: 14,
+            deps: [{ id: `${p}_m2_os0`, label: 'ORaw' }],
+            color: 'var(--chart-2)', label: 'NZ OS0', stage: 'O Prestage',
+            slot: 'kNumOPrestageNZ=2', code: 'L516-517',
+            desc: `在等待 AIC FIX 送来 Wv 结果的空档，提前把 O Step 0 权重转为 NZ（pitch=81）。`
+          });
+          push({
+            id: `${p}_v_os1`, lane: `ai${p}_v`, dur: 14,
+            deps: [{ id: `${p}_m2_os1`, label: 'ORaw' }],
+            color: 'var(--chart-2)', label: 'NZ OS1', stage: 'O Prestage',
+            slot: 'kNumOPrestageNZ=2', code: 'L516-517',
+            desc: `提前把 O Step 1 权重转为 NZ。`
+          });
+          // L1 handoff happens after m1_wv_k15 finishes!
+          push({
+            id: `${p}_m3_os0`, lane: `ai${p}_m3`, dur: 12,
+            deps: [
+              { id: `${p}_v_os0`, label: 'ONZ' },
+              { id: 'm1_wv_k15', label: 'L1交接' }
+            ],
+            color: 'var(--chart-2)', label: 'ub2l1 OS0', stage: 'O 权重→L1B',
+            slot: 'kOL1BSlotBase+0', code: 'L322-323, L463-466',
+            desc: `等 AIC 完成 Wv 末块 L1 交接后，立刻把已备好的 O Step 0 权重推入 AIC l1b_o[0]。`
+          });
+          push({
+            id: `${p}_m3_os1`, lane: `ai${p}_m3`, dur: 12,
+            deps: [{ id: `${p}_v_os1`, label: 'ONZ' }],
+            color: 'var(--chart-2)', label: 'ub2l1 OS1', stage: 'O 权重→L1B',
+            slot: 'kOL1BSlotBase+1', code: 'L463-466',
+            desc: `紧接着把 O Step 1 权重推入 AIC l1b_o[1]。`
+          });
+
+          // Quantize H0 / H1 strictly after FIX finishes
+          push({
+            id: `${p}_v_q`, lane: `ai${p}_v`, dur: 22,
+            deps: [{ id: fixId, label: `Epi ${hLabel}` }],
+            color: 'var(--chart-3)', label: `量化 ${hLabel}`, stage: '在线 MX-FP8',
+            slot: 'vf_quantize_mid → kMidFull', code: 'L528-532',
+            desc: `AIV${sub} 对 ${hLabel}（128列 BF16）原地量化为 FP8 并转置为 NZ + MX-NZ Scale。`
+          });
+          // Direct UB -> L1A forwarding!
+          push({
+            id: `${p}_m3_dir`, lane: `ai${p}_m3`, dur: 12,
+            deps: [{ id: `${p}_v_q`, label: 'MidFull' }],
+            color: 'var(--chart-3)', label: `${hLabel}→L1A`, stage: '片上直通',
+            slot: `kSelfMidReadySlot(${sub})`, code: 'L536-540',
+            desc: `调用 asc_copy_ub2l1 直接把 ${hLabel} NZ 激活与 Scale 写入本核 l1a_o[0]/l1_sfa_o[0]，立刻唤醒 AIC 开算 Step 0！`
+          });
+          // Store to GM for other 31 cores
+          push({
+            id: `${p}_m3_gm`, lane: `ai${p}_m3`, dur: 14,
+            deps: [{ id: `${p}_m3_dir`, label: '' }],
+            color: 'var(--chart-3)', label: `${hLabel}→GM`, stage: '写出 mid',
+            slot: `kMidStoredSlot(${sub})`, code: 'L543-558',
+            desc: `将 ${hLabel} NZ mid/mid_sf 写回 GM 供其余 31 核，完成后发 kMidStoredSlot(${sub}) 触发核间同步。`
+          });
+
+          // Subsequent O weights S2 and S31
+          push({
+            id: `${p}_m2_os2`, lane: `ai${p}_m2`, dur: 14,
+            deps: [{ id: `${p}_v_os0`, label: '释放Raw0' }],
+            color: 'var(--chart-2)', label: 'O S2', stage: 'O 流式加载',
+            slot: 'ub_o_raw[0]', code: 'L457-460',
+            desc: `流式预取 O Step 2 权重。`
+          });
+          push({
+            id: `${p}_v_os2`, lane: `ai${p}_v`, dur: 14,
+            deps: [{ id: `${p}_m2_os2`, label: 'ORaw' }],
+            color: 'var(--chart-2)', label: 'NZ OS2', stage: 'O 重排',
+            slot: 'kONZFull[2]', code: 'L454-456',
+            desc: `重排 O Step 2 权重为 NZ。`
+          });
+          push({
+            id: `${p}_m3_os2`, lane: `ai${p}_m3`, dur: 12,
+            deps: [{ id: `${p}_v_os2`, label: 'ONZ' }],
+            color: 'var(--chart-2)', label: 'ub2l1 OS2', stage: 'O 权重→L1B',
+            slot: 'kOL1BSlotBase+2', code: 'L463-466',
+            desc: `写入 l1b_o[2] 供 Step 2 消费。`
+          });
+
+          push({
+            id: `${p}_m2_os31`, lane: `ai${p}_m2`, dur: 14,
+            deps: [{ id: `${p}_v_os1`, label: '释放Raw1' }],
+            color: 'var(--chart-2)', label: 'O S31', stage: 'O 末块加载',
+            slot: 'ub_o_raw[1]', code: 'L564-565',
+            desc: `（省略 S3..S30 稳态流）拉取最后一个 K 块 Step 31 权重。`
+          });
+          push({
+            id: `${p}_v_os31`, lane: `ai${p}_v`, dur: 14,
+            deps: [{ id: `${p}_m2_os31`, label: 'ORaw' }],
+            color: 'var(--chart-2)', label: 'NZ OS31', stage: 'O 末块重排',
+            slot: 'kONZFull', code: 'L454-456',
+            desc: `重排末块 Step 31 权重。`
+          });
+          push({
+            id: `${p}_m3_os31`, lane: `ai${p}_m3`, dur: 12,
+            deps: [{ id: `${p}_v_os31`, label: 'ONZ' }],
+            color: 'var(--chart-2)', label: 'ub2l1 S31', stage: 'O 末块→L1B',
+            slot: 'kOL1BSlotBase+3 → kODrainSlot', code: 'L463-466, L572',
+            desc: `推送 Step 31 权重至 L1B，结束后发 kODrainSlot。`
+          });
+        }
+
+        // O-proj Step 0 H0 (starts IMMEDIATELY after v0_m3_dir + v0/v1_m3_os0 + o_sf! Does NOT wait for GM!)
+        push({
+          id: 'm1_o0h0', lane: 'aic_mte1', dur: 14,
+          deps: [
+            { id: 'v0_m3_dir', label: '直通 H0' },
+            { id: 'v0_m3_os0', label: 'OS0 V0' },
+            { id: 'v1_m3_os0', label: 'OS0 V1' },
+            { id: 'a_osfb', label: 'o_sf' }
+          ],
+          color: 'var(--chart-4)', label: 'S0 H0', stage: 'O-proj 直通',
+          slot: 'kSelfMidReadySlot(0)', code: 'L360-384',
+          desc: '收到 AIV0 片上直通信号立刻启动 O-proj Step 0 Half 0，不等写 GM、不等全局 Sync！'
+        });
+        push({
+          id: 'c_o0h0', lane: 'aic_m', dur: 16,
+          deps: [{ id: 'm1_o0h0', label: 'L0Full' }],
+          color: 'var(--chart-4)', label: 'MAD S0H0', stage: 'O-proj Cube',
+          slot: 'init_c=true', code: 'L386-390',
+          desc: '发射 Step 0 Half 0 MAD，随即在 MTE2 触发 Sync(0) 预取 Step 1 Half 0！'
+        });
+
+        // Split Sync(0) + prefetch Step 1 H0 overlapped with S0 H1!
+        push({
+          id: 'sync0', lane: 'aic_mte2', dur: 16,
+          deps: [
+            { id: 'v0_m3_gm', label: 'MidStored(0)' },
+            { id: 'm1_o0h0', label: '发完S0H0' }
+          ],
+          color: 'var(--chart-5)', label: 'Sync(0)', stage: 'Half-K 同步',
+          slot: 'asc_sync_inter(0)', code: 'L393-394',
+          desc: '等待全 32 核 Half 0 写 GM 完成（与本核 Step 0 Half 1 量化/计算并行！）。'
+        });
+        push({
+          id: 'o_a1h0', lane: 'aic_mte2', dur: 14,
+          deps: [{ id: 'sync0', label: 'H0全核就绪' }],
+          color: 'var(--chart-4)', label: 'S1 H0(NZ)', stage: 'O 预取',
+          slot: 'kOL1Full[1]', code: 'L395-397',
+          desc: '零转换拉取邻居核 Step 1 Half 0（128列 NZ）进入 l1a_o[1]。'
+        });
+
+        // Step 0 H1
+        push({
+          id: 'm1_o0h1', lane: 'aic_mte1', dur: 14,
+          deps: [{ id: 'v1_m3_dir', label: '直通 H1' }],
+          color: 'var(--chart-4)', label: 'S0 H1', stage: 'O-proj 直通',
+          slot: 'kSelfMidReadySlot(1)', code: 'L373-384',
+          desc: '收到 AIV1 片上直通信号立刻搬运 Step 0 Half 1。'
+        });
+        push({
+          id: 'c_o0h1', lane: 'aic_m', dur: 16,
+          deps: [{ id: 'm1_o0h1', label: 'L0Full' }],
+          color: 'var(--chart-4)', label: 'MAD S0H1', stage: 'O-proj Cube',
+          slot: 'ENABLE_KEEP', code: 'L386-390',
+          desc: '累加 Step 0 Half 1，同时 AIC MTE2 正在完成 Sync(0) 与拉取 Step 1 Half 0。'
+        });
+
+        // Split Sync(1) + prefetch Step 1 H1
+        push({
+          id: 'sync1', lane: 'aic_mte2', dur: 16,
+          deps: [
+            { id: 'v1_m3_gm', label: 'MidStored(1)' },
+            { id: 'o_a1h0', label: '' }
+          ],
+          color: 'var(--chart-5)', label: 'Sync(1)', stage: 'Half-K 同步',
+          slot: 'asc_sync_inter(1)', code: 'L351',
+          desc: '等待全 32 核 Half 1 写 GM 完成，同时 Cube 已经开始计算 Step 1 Half 0！'
+        });
+        push({
+          id: 'o_a1h1', lane: 'aic_mte2', dur: 14,
+          deps: [{ id: 'sync1', label: 'H1全核就绪' }],
+          color: 'var(--chart-4)', label: 'S1 H1(NZ)', stage: 'O 预取',
+          slot: 'kOL1SecondHalfFull', code: 'L352-353',
+          desc: '加载 Step 1 Half 1（后 128 列 NZ）。'
+        });
+
+        // Step 1 H0 & H1 compute
+        push({
+          id: 'm1_o1h0', lane: 'aic_mte1', dur: 14,
+          deps: [
+            { id: 'o_a1h0', label: 'S1H0 Full' },
+            { id: 'v0_m3_os1', label: 'OS1 V0' },
+            { id: 'v1_m3_os1', label: 'OS1 V1' }
+          ],
+          color: 'var(--chart-4)', label: 'S1 H0', stage: 'O-proj',
+          slot: 'kOL1Full[1]', code: 'L360-384',
+          desc: '提前消费 Step 1 Half 0，不等 Step 1 Half 1 的同步完成！'
+        });
+        push({
+          id: 'c_o1h0', lane: 'aic_m', dur: 16,
+          deps: [{ id: 'm1_o1h0', label: 'L0Full' }],
+          color: 'var(--chart-4)', label: 'MAD S1H0', stage: 'O-proj Cube',
+          slot: 'ENABLE_KEEP', code: 'L386-390',
+          desc: '计算 Step 1 Half 0，完美隐藏 Sync(1) 和 S1 H1 加载延迟。'
+        });
+
+        push({
+          id: 'm1_o1h1', lane: 'aic_mte1', dur: 14,
+          deps: [{ id: 'o_a1h1', label: 'S1H1 Full' }],
+          color: 'var(--chart-4)', label: 'S1 H1', stage: 'O-proj',
+          slot: 'kOL1SecondHalfFull', code: 'L375-384',
+          desc: '搬运 Step 1 Half 1。'
+        });
+        push({
+          id: 'c_o1h1', lane: 'aic_m', dur: 16,
+          deps: [{ id: 'm1_o1h1', label: 'L0Full' }],
+          color: 'var(--chart-4)', label: 'MAD S1H1', stage: 'O-proj Cube',
+          slot: 'ENABLE_KEEP', code: 'L386-390',
+          desc: '完成 Step 1 累加。'
+        });
+
+        // Step 2 & Step 31 (full 256-col NZ) + Y writeback
+        for (const st of [{ tag: 'S2', s: 2, last: false }, { tag: 'S31', s: 3, last: true }]) {
+          push({
+            id: `o_a_${st.tag}`, lane: 'aic_mte2', dur: 20, deps: [],
+            color: 'var(--chart-4)', label: `${st.tag} (256 NZ)`, stage: 'O 激活加载',
+            slot: `kOL1Full[${st.s}]`, code: 'L355-357',
+            desc: st.last ? '（省略 S3..S30 稳态流）加载最后一个 K 块 Step 31 的 256 列 NZ mid。' : 'Step ≥ 2 起整块加载 256 列 NZ mid + MX-NZ scale。'
+          });
+          push({
+            id: `m1_o_${st.tag}`, lane: 'aic_mte1', dur: 20,
+            deps: [
+              { id: `o_a_${st.tag}`, label: 'L1A Full' },
+              { id: `v0_m3_o${st.tag.toLowerCase()}`, label: `O${st.tag} V0` },
+              { id: `v1_m3_o${st.tag.toLowerCase()}`, label: `O${st.tag} V1` }
+            ],
+            color: 'var(--chart-4)', label: `L0 ${st.tag}`, stage: 'O L1→L0',
+            slot: `kOL1BSlotBase+${st.s}`, code: 'L379-384',
+            desc: `消费 ${st.tag} 的 L1A 激活、L1B 权重与常驻 o_sf。`
+          });
+          push({
+            id: `c_o_${st.tag}`, lane: 'aic_m', dur: 22,
+            deps: [{ id: `m1_o_${st.tag}`, label: 'L0Full' }],
+            color: 'var(--chart-4)', label: `MAD ${st.tag}`, stage: 'O-proj Cube',
+            slot: st.last ? 'ENABLE_UPDATE' : 'ENABLE_KEEP', code: 'L386-390',
+            desc: st.last ? '最后一块 MAD 完成后置 ENABLE_UPDATE，释放 L0C 给 PIPE_FIX 写回 Y。' : `Step 2 满速累加。`
+          });
+        }
+        push({
+          id: 'f_y', lane: 'aic_fix', dur: 24,
+          deps: [{ id: 'c_o_S31', label: 'L0C完成' }],
+          color: 'var(--chart-4)', label: 'L0C→GM Y (对齐拆分)', stage: 'O-proj 输出',
+          slot: '128B L2 Sector 对齐', code: 'L401-410',
+          desc: '检测 dst%128==64 时先写 32 列补齐 128B 边界再写 128 列，避免跨 L2 sector 写放大。'
+        });
+
+        return scheduleOps(ops);
+      }
+
+      if (mode === 'm256') {
+        // k0: AIV preheats Wv B[k0] -> blocks m1_wv_k0; k1, k2, k15: AIC loads X + B itself!
+        for (const sub of [0, 1]) {
+          const p = `v${sub}`;
+          push({
+            id: `${p}_m2_k0`, lane: `ai${p}_m2`, dur: 14, deps: [],
+            color: 'var(--chart-2)', label: 'Wv k0', stage: 'Wv k0 预热',
+            slot: '仅 1 块', code: 'L473-475',
+            desc: `M > 128 时 AIV${sub} 仅预热 Wv k0 块隐藏冷启动，随后静默等待 kOPrefetchStartSlot。`
+          });
+          push({
+            id: `${p}_v_k0`, lane: `ai${p}_v`, dur: 14,
+            deps: [{ id: `${p}_m2_k0`, label: 'Raw' }],
+            color: 'var(--chart-2)', label: 'NZ k0', stage: 'Wv k0 预热',
+            slot: '1-stage', code: 'L479',
+            desc: `仅重排 k0 为 NZ。`
+          });
+          push({
+            id: `${p}_m3_k0`, lane: `ai${p}_m3`, dur: 12,
+            deps: [{ id: `${p}_v_k0`, label: 'NZ' }],
+            color: 'var(--chart-2)', label: 'ub2l1 k0', stage: 'UB→L1B 预热',
+            slot: 'kWvL1BSlotBase+0', code: 'L493-495',
+            desc: `把 k0 写入 l1b_wv[0] 后发信号解除 AIC m1_wv_k0 阻塞。`
+          });
+        }
+
+        const wvKs = [
+          { tag: 'k0', slot: 0, aiv: true },
+          { tag: 'k1', slot: 1, aiv: false },
+          { tag: 'k2', slot: 2, aiv: false },
+          { tag: 'k15', slot: 0, aiv: false }
+        ];
+        for (const { tag, slot, aiv } of wvKs) {
+          const isLast = tag === 'k15';
+          push({
+            id: `a_wv_${tag}`, lane: 'aic_mte2', dur: aiv ? 16 : 22, deps: [],
+            color: 'var(--chart-1)', label: aiv ? 'X k0+SF' : `X+B ${tag}`, stage: 'Wv 加载',
+            slot: aiv ? 'k0 跳过 B' : `3-stage L1[${slot}]`, code: 'L243-255',
+            desc: aiv ? 'k0 权重由 AIV 预热，AIC 只加载 X k0 和 4-K-block Scale。' : `Cube-bound 下 AIC 无争抢自行加载 X + Wv B ${tag}。`
+          });
+          const m1Deps = [{ id: `a_wv_${tag}`, label: 'L1 Full' }];
+          if (aiv) {
+            m1Deps.push({ id: 'v0_m3_k0', label: 'Wv k0 V0' }, { id: 'v1_m3_k0', label: 'Wv k0 V1' });
+          }
+          push({
+            id: `m1_wv_${tag}`, lane: 'aic_mte1', dur: 20, deps: m1Deps,
+            color: 'var(--chart-1)', label: `L0 ${tag}`, stage: 'Wv L1→L0',
+            slot: aiv ? 'wait AIV k0' : 'L0A 跨 N 复用', code: 'L270-290',
+            desc: aiv ? '等待双 AIV 预热的 k0 到达后搬入 L0B。' : `从 AIC 自载的 L1[${slot}] 搬运 L0A/L0B（k3..k14 稳态省略）。`
+          });
+          push({
+            id: `c_wv_${tag}`, lane: 'aic_m', dur: 24,
+            deps: [{ id: `m1_wv_${tag}`, label: 'L0Full' }],
+            color: 'var(--chart-1)', label: `MAD ${tag}`, stage: 'Wv Cube',
+            slot: isLast ? 'ENABLE_UPDATE' : 'Cube 满载', code: 'L291-295',
+            desc: isLast ? '256×256 Wv 末块完成，置 ENABLE_UPDATE 释放两块 L0C。' : `256×256 大块 Cube 满载计算。`
+          });
+        }
+
+        // Wake up AIVs + pin o_sf
+        push({
+          id: 'a_osfb', lane: 'aic_mte2', dur: 18,
+          deps: [{ id: 'a_wv_k15', label: '' }],
+          color: 'var(--chart-5)', label: '唤醒+o_sf', stage: '唤醒+Scale',
+          slot: 'kOPrefetchStartSlot + kOSFBFull', code: 'L258-263',
+          desc: '向双 AIV 发 kOPrefetchStartSlot 唤醒预取 O 权重，并加载 40KB o_sf 常驻 L1。'
+        });
+
+        // FIX splits H0 into top/bottom 128 rows for AIV0 & AIV1, then H1 into stage 1 (2-stage epilogue!)
+        push({
+          id: 'f_h0', lane: 'aic_fix', dur: 16,
+          deps: [{ id: 'c_wv_k15', label: 'L0C[0]' }],
+          color: 'var(--chart-3)', label: 'H0→0&1', stage: 'M拆分双缓冲',
+          slot: 'kWvEpilogueSlot+0 (发双AIV)', code: 'L301-305',
+          desc: '将 Half 0 的前 128 行发给 AIV0、后 128 行发给 AIV1（ub_epi[0]）。'
+        });
+        push({
+          id: 'f_h1', lane: 'aic_fix', dur: 16,
+          deps: [{ id: 'f_h0', label: '' }],
+          color: 'var(--chart-3)', label: 'H1→0&1', stage: 'M拆分双缓冲',
+          slot: 'kWvEpilogueSlot+1 (发双AIV)', code: 'L301-305',
+          desc: '紧接着把 Half 1 拆行写入双 AIV 的 ub_epi[1]，不阻塞 Half 0 量化！'
+        });
+
+        // Both AIVs wake up, prestage O S0/S1, then cooperatively quantize H0 (top/bot) and H1 (top/bot)!
+        for (const sub of [0, 1]) {
+          const p = `v${sub}`;
+          const rowTag = sub === 0 ? '上128' : '下128';
+          push({
+            id: `${p}_m2_os0`, lane: `ai${p}_m2`, dur: 14,
+            deps: [{ id: 'a_osfb', label: '唤醒 O 预取' }],
+            color: 'var(--chart-2)', label: 'O S0', stage: 'O 预取',
+            slot: 'kOPrefetchStartSlot', code: 'L512-514',
+            desc: `收到唤醒立即拉取 O Step 0 权重到 UB 高区。`
+          });
+          push({
+            id: `${p}_m2_os1`, lane: `ai${p}_m2`, dur: 14,
+            deps: [{ id: `${p}_m2_os0`, label: '' }],
+            color: 'var(--chart-2)', label: 'O S1', stage: 'O 预取',
+            slot: 'ub_o_raw[1]', code: 'L513-514',
+            desc: `拉取 O Step 1 权重。`
+          });
+          push({
+            id: `${p}_v_os0`, lane: `ai${p}_v`, dur: 14,
+            deps: [{ id: `${p}_m2_os0`, label: 'ORaw' }],
+            color: 'var(--chart-2)', label: 'NZ OS0', stage: 'O Prestage',
+            slot: 'kNumOPrestageNZ=2', code: 'L516-517',
+            desc: `预热 O Step 0 NZ。`
+          });
+          push({
+            id: `${p}_v_os1`, lane: `ai${p}_v`, dur: 14,
+            deps: [{ id: `${p}_m2_os1`, label: 'ORaw' }],
+            color: 'var(--chart-2)', label: 'NZ OS1', stage: 'O Prestage',
+            slot: 'kNumOPrestageNZ=2', code: 'L516-517',
+            desc: `预热 O Step 1 NZ。`
+          });
+          push({
+            id: `${p}_m3_os0`, lane: `ai${p}_m3`, dur: 12,
+            deps: [{ id: `${p}_v_os0`, label: 'ONZ' }, { id: 'm1_wv_k15', label: 'L1交接' }],
+            color: 'var(--chart-2)', label: 'ub2l1 OS0', stage: 'O→L1B',
+            slot: 'kOL1BSlotBase+0', code: 'L463-466',
+            desc: `写入 O Step 0 权重至 l1b_o[0]。`
+          });
+          push({
+            id: `${p}_m3_os1`, lane: `ai${p}_m3`, dur: 12,
+            deps: [{ id: `${p}_v_os1`, label: 'ONZ' }],
+            color: 'var(--chart-2)', label: 'ub2l1 OS1', stage: 'O→L1B',
+            slot: 'kOL1BSlotBase+1', code: 'L463-466',
+            desc: `写入 O Step 1 权重至 l1b_o[1]。`
+          });
+
+          // Pass 0 (H0) and Pass 1 (H1) double-buffered!
+          push({
+            id: `${p}_v_q0`, lane: `ai${p}_v`, dur: 20,
+            deps: [{ id: 'f_h0', label: `H0${rowTag}` }],
+            color: 'var(--chart-3)', label: `H0${rowTag}`, stage: 'M拆分量化',
+            slot: 'pass 0', code: 'L526-532',
+            desc: `AIV${sub} 量化 Half 0 的 ${rowTag} 行，两 AIV 并行加速！`
+          });
+          push({
+            id: `${p}_m3_h0d`, lane: `ai${p}_m3`, dur: 10,
+            deps: [{ id: `${p}_v_q0`, label: 'MidFull[0]' }],
+            color: 'var(--chart-3)', label: 'H0→L1A', stage: '片上直通',
+            slot: 'kSelfMidReadySlot+0', code: 'L536-540',
+            desc: `直写 Half 0 的 ${rowTag} 行进入 l1a_o[0]。`
+          });
+          push({
+            id: `${p}_m3_h0g`, lane: `ai${p}_m3`, dur: 12,
+            deps: [{ id: `${p}_m3_h0d`, label: '' }],
+            color: 'var(--chart-3)', label: 'H0→GM', stage: '写出 mid',
+            slot: 'kMidStoredSlot+0', code: 'L543-558',
+            desc: `写出 Half 0 的 ${rowTag} 行至 GM。`
+          });
+
+          push({
+            id: `${p}_v_q1`, lane: `ai${p}_v`, dur: 20,
+            deps: [{ id: 'f_h1', label: `H1${rowTag}` }],
+            color: 'var(--chart-3)', label: `H1${rowTag}`, stage: 'M拆分双缓冲',
+            slot: 'pass 1 (与H0写出重叠)', code: 'L526-532',
+            desc: `双缓冲立即量化 Half 1 的 ${rowTag} 行，与 Half 0 的 MTE3 写回并行！`
+          });
+          push({
+            id: `${p}_m3_h1d`, lane: `ai${p}_m3`, dur: 10,
+            deps: [{ id: `${p}_v_q1`, label: 'MidFull[1]' }],
+            color: 'var(--chart-3)', label: 'H1→L1A', stage: '片上直通',
+            slot: 'kSelfMidReadySlot+1', code: 'L536-540',
+            desc: `直写 Half 1 的 ${rowTag} 行进入 l1a_o[0]。`
+          });
+          push({
+            id: `${p}_m3_h1g`, lane: `ai${p}_m3`, dur: 12,
+            deps: [{ id: `${p}_m3_h1d`, label: '' }],
+            color: 'var(--chart-3)', label: 'H1→GM', stage: '写出 mid',
+            slot: 'kMidStoredSlot+1', code: 'L543-558',
+            desc: `写出 Half 1 的 ${rowTag} 行至 GM。`
+          });
+
+          // S2 & S31 O weights
+          for (const st of [{ tag: 'os2', lb: 'S2', s: 2 }, { tag: 'os31', lb: 'S31', s: 3 }]) {
+            push({
+              id: `${p}_m2_${st.tag}`, lane: `ai${p}_m2`, dur: 14, deps: [],
+              color: 'var(--chart-2)', label: `O ${st.lb}`, stage: 'O 流式加载',
+              slot: 'ub_o_raw', code: 'L457-460',
+              desc: `流式加载 O ${st.lb} 权重。`
+            });
+            push({
+              id: `${p}_v_${st.tag}`, lane: `ai${p}_v`, dur: 14,
+              deps: [{ id: `${p}_m2_${st.tag}`, label: 'ORaw' }],
+              color: 'var(--chart-2)', label: `NZ O${st.lb}`, stage: 'O 重排',
+              slot: 'kONZFull', code: 'L454-456',
+              desc: `重排 O ${st.lb} 为 NZ。`
+            });
+            push({
+              id: `${p}_m3_${st.tag}`, lane: `ai${p}_m3`, dur: 12,
+              deps: [{ id: `${p}_v_${st.tag}`, label: 'ONZ' }],
+              color: 'var(--chart-2)', label: `ub2l1 ${st.lb}`, stage: 'O→L1B',
+              slot: `kOL1BSlotBase+${st.s}`, code: 'L463-466',
+              desc: `推送 O ${st.lb} 权重至 L1B。`
+            });
+          }
+        }
+
+        // AIC O-proj Step 0 H0 waits BOTH AIV0 & AIV1 direct H0!
+        push({
+          id: 'm1_o0h0', lane: 'aic_mte1', dur: 16,
+          deps: [
+            { id: 'v0_m3_h0d', label: '直通H0(上)' },
+            { id: 'v1_m3_h0d', label: '直通H0(下)' },
+            { id: 'v0_m3_os0', label: 'OS0 V0' },
+            { id: 'v1_m3_os0', label: 'OS0 V1' },
+            { id: 'a_osfb', label: 'o_sf' }
+          ],
+          color: 'var(--chart-4)', label: 'S0 H0', stage: 'O-proj 直通',
+          slot: 'wait AIV0+1 SelfMid(0)', code: 'L210-212, L374',
+          desc: '双 AIV 协同直通写完 256 行 Half 0 后立刻开算 Step 0 Half 0！'
+        });
+        push({
+          id: 'c_o0h0', lane: 'aic_m', dur: 18,
+          deps: [{ id: 'm1_o0h0', label: 'L0Full' }],
+          color: 'var(--chart-4)', label: 'MAD S0H0', stage: 'O-proj Cube',
+          slot: 'init_c=true', code: 'L386-390',
+          desc: '计算 Step 0 Half 0（256×160）。'
+        });
+
+        push({
+          id: 'sync0', lane: 'aic_mte2', dur: 16,
+          deps: [
+            { id: 'v0_m3_h0g', label: 'Stored(0) V0' },
+            { id: 'v1_m3_h0g', label: 'Stored(0) V1' },
+            { id: 'm1_o0h0', label: '发完S0H0' }
+          ],
+          color: 'var(--chart-5)', label: 'Sync(0)', stage: 'Half-K 同步',
+          slot: 'asc_sync_inter(0)', code: 'L394',
+          desc: '等待双 AIV 与全 32 核 Half 0 写 GM 完成。'
+        });
+        push({
+          id: 'o_a1h0', lane: 'aic_mte2', dur: 16,
+          deps: [{ id: 'sync0', label: 'H0就绪' }],
+          color: 'var(--chart-4)', label: 'S1 H0', stage: 'O 预取',
+          slot: 'kOL1Full[1]', code: 'L395-397',
+          desc: '预取 Step 1 Half 0（256×128 NZ）。'
+        });
+
+        push({
+          id: 'm1_o0h1', lane: 'aic_mte1', dur: 16,
+          deps: [
+            { id: 'v0_m3_h1d', label: '直通H1(上)' },
+            { id: 'v1_m3_h1d', label: '直通H1(下)' }
+          ],
+          color: 'var(--chart-4)', label: 'S0 H1', stage: 'O-proj 直通',
+          slot: 'wait AIV0+1 SelfMid(1)', code: 'L374',
+          desc: '双 AIV 直通写完 Half 1 后无缝衔接。'
+        });
+        push({
+          id: 'c_o0h1', lane: 'aic_m', dur: 18,
+          deps: [{ id: 'm1_o0h1', label: 'L0Full' }],
+          color: 'var(--chart-4)', label: 'MAD S0H1', stage: 'O-proj Cube',
+          slot: 'ENABLE_KEEP', code: 'L386-390',
+          desc: '累加 Step 0 Half 1。'
+        });
+
+        push({
+          id: 'sync1', lane: 'aic_mte2', dur: 16,
+          deps: [
+            { id: 'v0_m3_h1g', label: 'Stored(1) V0' },
+            { id: 'v1_m3_h1g', label: 'Stored(1) V1' },
+            { id: 'o_a1h0', label: '' }
+          ],
+          color: 'var(--chart-5)', label: 'Sync(1)', stage: 'Half-K 同步',
+          slot: 'asc_sync_inter(1)', code: 'L351',
+          desc: '同步全核 Half 1。'
+        });
+        push({
+          id: 'o_a1h1', lane: 'aic_mte2', dur: 16,
+          deps: [{ id: 'sync1', label: 'H1就绪' }],
+          color: 'var(--chart-4)', label: 'S1 H1', stage: 'O 预取',
+          slot: 'kOL1SecondHalfFull', code: 'L352-353',
+          desc: '加载 Step 1 Half 1。'
+        });
+
+        push({
+          id: 'm1_o1h0', lane: 'aic_mte1', dur: 16,
+          deps: [{ id: 'o_a1h0', label: 'S1H0' }, { id: 'v0_m3_os1', label: 'OS1 V0' }, { id: 'v1_m3_os1', label: 'OS1 V1' }],
+          color: 'var(--chart-4)', label: 'S1 H0', stage: 'O-proj',
+          slot: 'kOL1Full[1]', code: 'L363',
+          desc: '搬运 Step 1 Half 0。'
+        });
+        push({
+          id: 'c_o1h0', lane: 'aic_m', dur: 18,
+          deps: [{ id: 'm1_o1h0', label: 'L0Full' }],
+          color: 'var(--chart-4)', label: 'MAD S1H0', stage: 'O-proj Cube',
+          slot: 'ENABLE_KEEP', code: 'L386-390',
+          desc: '与 Sync(1) 并行计算 Step 1 Half 0。'
+        });
+        push({
+          id: 'm1_o1h1', lane: 'aic_mte1', dur: 16,
+          deps: [{ id: 'o_a1h1', label: 'S1H1' }],
+          color: 'var(--chart-4)', label: 'S1 H1', stage: 'O-proj',
+          slot: 'kOL1SecondHalfFull', code: 'L376',
+          desc: '搬运 Step 1 Half 1。'
+        });
+        push({
+          id: 'c_o1h1', lane: 'aic_m', dur: 18,
+          deps: [{ id: 'm1_o1h1', label: 'L0Full' }],
+          color: 'var(--chart-4)', label: 'MAD S1H1', stage: 'O-proj Cube',
+          slot: 'ENABLE_KEEP', code: 'L386-390',
+          desc: '完成 Step 1。'
+        });
+
+        for (const st of [{ tag: 'os2', lb: 'S2', last: false }, { tag: 'os31', lb: 'S31', last: true }]) {
+          push({
+            id: `o_a_${st.lb}`, lane: 'aic_mte2', dur: 22, deps: [],
+            color: 'var(--chart-4)', label: `${st.lb} (NZ)`, stage: 'O 加载',
+            slot: '4-stage L1A', code: 'L355-357',
+            desc: st.last ? '（省略 S3..S30）加载末块 Step 31。' : '整块加载 Step 2（256×256 NZ）。'
+          });
+          push({
+            id: `m1_o_${st.lb}`, lane: 'aic_mte1', dur: 20,
+            deps: [{ id: `o_a_${st.lb}`, label: 'L1A' }, { id: `v0_m3_${st.tag}`, label: `O${st.lb} V0` }, { id: `v1_m3_${st.tag}`, label: `O${st.lb} V1` }],
+            color: 'var(--chart-4)', label: `L0 ${st.lb}`, stage: 'O L1→L0',
+            slot: 'kOL1BSlotBase', code: 'L379-384',
+            desc: `搬运 ${st.lb} L0A/L0B。`
+          });
+          push({
+            id: `c_o_${st.lb}`, lane: 'aic_m', dur: 24,
+            deps: [{ id: `m1_o_${st.lb}`, label: 'L0Full' }],
+            color: 'var(--chart-4)', label: `MAD ${st.lb}`, stage: 'O-proj Cube',
+            slot: st.last ? 'ENABLE_UPDATE' : 'ENABLE_KEEP', code: 'L386-390',
+            desc: st.last ? '末块 MAD 完成后置 ENABLE_UPDATE。' : 'Step 2 满速累加。'
+          });
+        }
+        push({
+          id: 'f_y', lane: 'aic_fix', dur: 26,
+          deps: [{ id: 'c_o_S31', label: 'L0C完成' }],
+          color: 'var(--chart-4)', label: 'L0C→GM Y (对齐)', stage: 'O-proj 输出',
+          slot: '128B L2 Sector 对齐', code: 'L401-410',
+          desc: '按 128B L2 Sector 对齐拆分写回 256×160 BF16 输出。'
+        });
+
+        return scheduleOps(ops);
+      }
+
+      // mode === 'm512' (2 M-tiles: T0 + T1)
+      for (const sub of [0, 1]) {
+        const p = `v${sub}`;
+        push({
+          id: `${p}_m2_k0`, lane: `ai${p}_m2`, dur: 14, deps: [],
+          color: 'var(--chart-2)', label: 'T0 k0', stage: 'Wv 预热',
+          slot: '仅 T0 k0', code: 'L473-475',
+          desc: `仅预热第一个 M-tile 的 k0 块。`
+        });
+        push({
+          id: `${p}_v_k0`, lane: `ai${p}_v`, dur: 14,
+          deps: [{ id: `${p}_m2_k0`, label: 'Raw' }],
+          color: 'var(--chart-2)', label: 'NZ k0', stage: 'Wv 预热',
+          slot: '1-stage', code: 'L479',
+          desc: `重排 T0 k0 为 NZ。`
+        });
+        push({
+          id: `${p}_m3_k0`, lane: `ai${p}_m3`, dur: 12,
+          deps: [{ id: `${p}_v_k0`, label: 'NZ' }],
+          color: 'var(--chart-2)', label: 'ub2l1 k0', stage: 'UB→L1B',
+          slot: 'kWvL1BSlotBase+0', code: 'L493-495',
+          desc: `推送 T0 k0 至 l1b_wv[0] 唤醒 AIC。`
+        });
+      }
+
+      // Wv T0 (k0, k15) & T1 (k0, k15)
+      const tileWvSteps = [
+        { id: 't0k0', lb: 'T0 k0', aiv: true, lastOfTile: false, tile: 0 },
+        { id: 't0k15', lb: 'T0 k1..15', aiv: false, lastOfTile: true, tile: 0 },
+        { id: 't1k0', lb: 'T1 k0..7', aiv: false, lastOfTile: false, tile: 1 },
+        { id: 't1k15', lb: 'T1 k8..15', aiv: false, lastOfTile: true, tile: 1 }
+      ];
+      for (const st of tileWvSteps) {
+        push({
+          id: `a_${st.id}`, lane: 'aic_mte2', dur: st.aiv ? 16 : 36, deps: [],
+          color: 'var(--chart-1)', label: st.aiv ? 'T0 X k0' : `X+B ${st.lb}`, stage: `Wv T${st.tile}`,
+          slot: st.tile === 1 ? 'L2 命中 Wv B' : '3-stage L1', code: 'L233-256',
+          desc: st.tile === 1 ? 'T1 复用 L2 中缓存的 Wv 权重（NORMAL_FIRST_VICTIM），与 T0 量化并行！' : '加载 T0 Wv 数据。'
+        });
+        const m1Deps = [{ id: `a_${st.id}`, label: 'L1 Full' }];
+        if (st.aiv) m1Deps.push({ id: 'v0_m3_k0', label: 'k0 V0' }, { id: 'v1_m3_k0', label: 'k0 V1' });
+        push({
+          id: `m1_${st.id}`, lane: 'aic_mte1', dur: st.aiv ? 18 : 36, deps: m1Deps,
+          color: 'var(--chart-1)', label: `L0 ${st.lb}`, stage: `Wv T${st.tile}`,
+          slot: 'L0A 复用', code: 'L280-290',
+          desc: `搬运 ${st.lb} 至 L0。`
+        });
+        push({
+          id: `c_${st.id}`, lane: 'aic_m', dur: st.aiv ? 20 : 38,
+          deps: [{ id: `m1_${st.id}`, label: 'L0Full' }],
+          color: 'var(--chart-1)', label: `MAD ${st.lb}`, stage: `Wv T${st.tile}`,
+          slot: st.lastOfTile ? 'ENABLE_UPDATE' : 'ENABLE_KEEP', code: 'L291-295',
+          desc: st.tile === 1 ? 'AIC 满速算 T1 时，AIV 同步隐藏完成 T0 的在线量化与 GM 写回！' : `计算 ${st.lb}。`
+        });
+      }
+
+      // FIX T0 -> UB0/1 right after T0 finishes
+      push({
+        id: 'f_t0', lane: 'aic_fix', dur: 16,
+        deps: [{ id: 'c_t0k15', label: 'T0 L0C' }],
+        color: 'var(--chart-3)', label: 'T0→UB0/1', stage: 'T0 Epilogue',
+        slot: 'kWvEpilogueSlot', code: 'L307-308',
+        desc: 'T0 算完立刻送入双 AIV（各自量化 256×128），AIC 毫不停顿直接开算 T1！'
+      });
+
+      // Wake up AIVs + pin o_sf at end of T1 Wv
+      push({
+        id: 'a_osfb', lane: 'aic_mte2', dur: 18,
+        deps: [{ id: 'a_t1k15', label: '' }],
+        color: 'var(--chart-5)', label: '唤醒+o_sf', stage: '唤醒+Scale',
+        slot: 'kOPrefetchStartSlot + kOSFBFull', code: 'L257-264',
+        desc: '仅在最后一个 M-tile 末尾唤醒 AIV 预取 O 权重，并常驻 40KB o_sf 跨全部 O M-tile。'
+      });
+
+      // AIV T0 quantize + store GM (overlapped with T1 Wv!)
+      for (const sub of [0, 1]) {
+        const p = `v${sub}`;
+        push({
+          id: `${p}_v_qt0`, lane: `ai${p}_v`, dur: 24,
+          deps: [{ id: 'f_t0', label: `T0 H${sub}` }],
+          color: 'var(--chart-3)', label: `T0 H${sub}量化`, stage: 'T0 隐藏量化',
+          slot: '与 T1 Wv 并行', code: 'L531',
+          desc: `量化 T0 的 Half ${sub}（256×128），时间完全被 AIC 计算 T1 Wv 隐藏！`
+        });
+        push({
+          id: `${p}_m3_gt0`, lane: `ai${p}_m3`, dur: 16,
+          deps: [{ id: `${p}_v_qt0`, label: 'MidFull' }],
+          color: 'var(--chart-3)', label: `T0→GM`, stage: '写出 T0',
+          slot: '释放 kWvEpilogueSlot', code: 'L544-556',
+          desc: `将 T0 NZ mid 写回 GM，并归还 UB 槽位信号给 AIC 允许发送 T1！`
+        });
+      }
+
+      // FIX T1 waits for T1 MAD AND T0 GM release!
+      push({
+        id: 'f_t1', lane: 'aic_fix', dur: 16,
+        deps: [
+          { id: 'c_t1k15', label: 'T1 L0C' },
+          { id: 'v0_m3_gt0', label: '释放UB0' },
+          { id: 'v1_m3_gt0', label: '释放UB1' }
+        ],
+        color: 'var(--chart-3)', label: 'T1→UB0/1', stage: 'T1 Epilogue',
+        slot: 'kWvEpilogueSlot', code: 'L273, L307-308',
+        desc: '等 T1 算完且双 AIV 释放 T0 UB 后送出 T1。'
+      });
+
+      // AIV O prefetch + T1 quantize + continuous O streaming across T0 & T1
+      for (const sub of [0, 1]) {
+        const p = `v${sub}`;
+        push({
+          id: `${p}_m2_ot0s0`, lane: `ai${p}_m2`, dur: 14,
+          deps: [{ id: 'a_osfb', label: '唤醒 O' }],
+          color: 'var(--chart-2)', label: 'O T0S0', stage: 'O 预取',
+          slot: 'kOPrefetchStartSlot', code: 'L512-514',
+          desc: `唤醒后立即预取 O T0 Step 0 权重。`
+        });
+        push({
+          id: `${p}_v_ot0s0`, lane: `ai${p}_v`, dur: 14,
+          deps: [{ id: `${p}_m2_ot0s0`, label: 'ORaw' }],
+          color: 'var(--chart-2)', label: 'NZ T0S0', stage: 'O Prestage',
+          slot: 'Prestage', code: 'L516-517',
+          desc: `预热 O T0 Step 0 NZ。`
+        });
+        push({
+          id: `${p}_m3_ot0s0`, lane: `ai${p}_m3`, dur: 12,
+          deps: [{ id: `${p}_v_ot0s0`, label: 'ONZ' }, { id: 'm1_t1k15', label: 'L1交接' }],
+          color: 'var(--chart-2)', label: 'ub2l1 T0S0', stage: 'O→L1B',
+          slot: 'kOL1BSlotBase+0', code: 'L463-466',
+          desc: `推 O T0 Step 0 至 L1B。`
+        });
+
+        push({
+          id: `${p}_v_qt1`, lane: `ai${p}_v`, dur: 24,
+          deps: [{ id: 'f_t1', label: `T1 H${sub}` }],
+          color: 'var(--chart-3)', label: `T1 H${sub}量化`, stage: 'T1 量化',
+          slot: 'kMidFull', code: 'L531',
+          desc: `量化末 M-tile T1 的 Half ${sub}。`
+        });
+        push({
+          id: `${p}_m3_gt1`, lane: `ai${p}_m3`, dur: 16,
+          deps: [{ id: `${p}_v_qt1`, label: 'MidFull' }],
+          color: 'var(--chart-3)', label: 'T1→GM', stage: '写出 T1',
+          slot: 'kMidStoredSlot', code: 'L544-558',
+          desc: `末 M-tile 写完 GM 通知 AIC 执行全局核间同步。`
+        });
+
+        // Continuous cross-tile O weight stream: T0S31, T1S0, T1S31
+        for (const st of [{ tag: 'ot0s31', lb: 'T0S31' }, { tag: 'ot1s0', lb: 'T1S0' }, { tag: 'ot1s31', lb: 'T1S31' }]) {
+          push({
+            id: `${p}_m2_${st.tag}`, lane: `ai${p}_m2`, dur: 18, deps: [],
+            color: 'var(--chart-2)', label: `O ${st.lb}`, stage: 'O 跨Tile流',
+            slot: 'total_step 连续流', code: 'L430, L564',
+            desc: `跨越 M-tile 连续预取 O 权重（total = 2×32 = 64 步）。`
+          });
+          push({
+            id: `${p}_v_${st.tag}`, lane: `ai${p}_v`, dur: 18,
+            deps: [{ id: `${p}_m2_${st.tag}`, label: 'ORaw' }],
+            color: 'var(--chart-2)', label: `NZ ${st.lb}`, stage: 'O 重排',
+            slot: 'kONZFull', code: 'L454-456',
+            desc: `连续重排 ${st.lb}。`
+          });
+          push({
+            id: `${p}_m3_${st.tag}`, lane: `ai${p}_m3`, dur: 14,
+            deps: [{ id: `${p}_v_${st.tag}`, label: 'ONZ' }],
+            color: 'var(--chart-2)', label: `ub2l1 ${st.lb}`, stage: 'O→L1B',
+            slot: 'kOL1BSlotBase', code: 'L463-466',
+            desc: `推 ${st.lb} 至 AIC L1B。`
+          });
+        }
+      }
+
+      // Global inter-core sync after T1 GM write finishes
+      push({
+        id: 'sync_all', lane: 'aic_mte2', dur: 18,
+        deps: [
+          { id: 'v0_m3_gt1', label: 'MidStored V0' },
+          { id: 'v1_m3_gt1', label: 'MidStored V1' }
+        ],
+        color: 'var(--chart-5)', label: '全局 Sync', stage: '核间同步',
+        slot: 'wait(1)+sync_inter(0)', code: 'L327-329',
+        desc: '多 M-tile 模式在 T1 全部落盘后做一次全局核间同步，随后连续执行所有 O M-tile。'
+      });
+
+      const oSteps = [
+        { tag: 'ot0s0', lb: 'T0 S0', yAfter: false },
+        { tag: 'ot0s31', lb: 'T0 S31', yAfter: 'Y T0' },
+        { tag: 'ot1s0', lb: 'T1 S0', yAfter: false },
+        { tag: 'ot1s31', lb: 'T1 S31', yAfter: 'Y T1' }
+      ];
+      for (let i = 0; i < oSteps.length; i++) {
+        const st = oSteps[i];
+        push({
+          id: `oa_${st.tag}`, lane: 'aic_mte2', dur: 22,
+          deps: i === 0 ? [{ id: 'sync_all', label: '全核就绪' }] : [],
+          color: 'var(--chart-4)', label: `${st.lb} NZ`, stage: 'O 加载',
+          slot: 'kOL1Full', code: 'L332-358',
+          desc: `零转换加载 ${st.lb} 的 256×256 NZ mid。`
+        });
+        push({
+          id: `m1_${st.tag}`, lane: 'aic_mte1', dur: 22,
+          deps: [
+            { id: `oa_${st.tag}`, label: 'L1A' },
+            { id: `v0_m3_${st.tag}`, label: `${st.lb} V0` },
+            { id: `v1_m3_${st.tag}`, label: `${st.lb} V1` }
+          ].concat(i === 0 ? [{ id: 'a_osfb', label: 'o_sf' }] : []),
+          color: 'var(--chart-4)', label: `L0 ${st.lb}`, stage: 'O L1→L0',
+          slot: 'kOL1BSlotBase', code: 'L360-384',
+          desc: `搬运 ${st.lb}，全程复用 L1 常驻 o_sf。`
+        });
+        push({
+          id: `c_${st.tag}`, lane: 'aic_m', dur: 24,
+          deps: [{ id: `m1_${st.tag}`, label: 'L0Full' }],
+          color: 'var(--chart-4)', label: `MAD ${st.lb}`, stage: 'O Cube',
+          slot: st.yAfter ? 'ENABLE_UPDATE' : 'ENABLE_KEEP', code: 'L386-390',
+          desc: st.yAfter ? `完成 ${st.lb} 累加，立即释放给 PIPE_FIX 写回 ${st.yAfter}！` : `累加 ${st.lb}。`
+        });
+        if (st.yAfter) {
+          push({
+            id: `f_${st.tag}`, lane: 'aic_fix', dur: 22,
+            deps: [{ id: `c_${st.tag}`, label: 'L0C完成' }],
+            color: 'var(--chart-4)', label: st.yAfter, stage: `写出 ${st.yAfter}`,
+            slot: '128B L2 Sector 对齐', code: 'L401-410',
+            desc: `将 ${st.yAfter} 对齐写回 GM（Y T0 与 T1 计算并行）。`
+          });
+        }
+      }
+
+      return scheduleOps(ops);
+    }
+
+    const FLOW_PATHS = {
+      wv_weight: {
+        steps: [
+          {
+            short: '① AIC 发空槽位',
+            title: '步骤 1：AIC 预先向两个 AIV 发放空 L1B 槽位许可',
+            desc: '内核启动时，AIC 在 PIPE_MTE1 上通过 set_intra_blocks 分别向 AIV0 和 AIV1 发放 kNumAIVWvL1Slots 个信号（M≤128 为 4 个槽位；M>128 仅预热 k0 故为 1 个槽位），允许 AIV 直接往 l1b_wv[stage] 写数据。',
+            loc: 'L226-L227',
+            code: `// AIC 初始化释放 L1B 槽位\nset_intra_blocks<PIPE_MTE1, kNumAIVWvL1Slots,\n    kWvL1BSlotBase>(0); // 通知 AIV0\nset_intra_blocks<PIPE_MTE1, kNumAIVWvL1Slots,\n    kWvL1BSlotBase>(1); // 通知 AIV1`,
+            activeNodes: ['l1b', 'aic_mte1'],
+            activeEdges: ['init_s0', 'init_s1']
+          },
+          {
+            short: '② GM → UB 加载',
+            title: '步骤 2：AIV0 / AIV1 各拉取一半 Wv 权重（ND 格式）到 UB',
+            desc: '本核负责的 256 行 Wv 权重（BLOCK_N_WV=256）对半拆给两个 AIV：AIV0（subblock=0）拉取行 [0..127] × 256B 到 ub_wv_raw；AIV1（subblock=1）拉取行 [128..255] × 256B。双 AIV 并发分担 AIC 的 MTE2 带宽。',
+            loc: 'L431, L434-L439',
+            code: `const auto b_wv = gm_b_wv.batch(group_idx)\n    .index(wv_n_idx + subblock_idx * 128, 0);\ncopy_gm_to_ub(ub_wv_raw[stage], b_wv_ptr,\n    128 /*kHalfNWv*/, 256 /*BLOCK_K*/, ...);`,
+            activeNodes: ['gm_wv', 'aiv0_raw', 'aiv1_raw'],
+            activeEdges: ['gm_to_v0', 'gm_to_v1']
+          },
+          {
+            short: '③ UB 内 ND→NZ 重排',
+            title: '步骤 3：PIPE_V 向量重排为 NZ 分形（每列带 1 行 Padding 防冲突）',
+            desc: '两个 AIV 各自调用 vf_nd_to_nz<128, 256>，将 128×256 ND 块切成 8 个 32B 宽的分形列（FRAC_K=32），写入 ub_wv_nz。每个分形列高度设为奇数 kPitchRows = 129 行（多出 1 行占位不写），彻底消除 UB Bank Conflict。',
+            loc: 'L107-L120, L479',
+            code: `// 8 个 32B 分形列，每列步长 129 行 (128 有效 + 1 padding)\nvf_nd_to_nz<128, 256>(\n    ub_wv_raw[stage].ptr(),\n    ub_wv_nz[stage].ptr());\nnotify<PIPE_V, PIPE_MTE3>(kWvNZFull, stage);`,
+            activeNodes: ['aiv0_raw', 'aiv1_raw', 'aiv0_nz', 'aiv1_nz'],
+            activeEdges: ['v0_nd2nz', 'v1_nd2nz']
+          },
+          {
+            short: '④ UB → AIC L1B 直写',
+            title: '步骤 4：AIV MTE3 调用 asc_copy_ub2l1 跨核直写并交错拼装进 L1B！',
+            desc: '这是 Wv 权重进入 AIC 的核心硬件指令！AIV 等待 kWvL1BSlotBase 后执行 asc_copy_ub2l1：\n• nBurst = 8（8 个 K/32 分形列）\n• lenBurst = 128（每列搬 128 个 32B 有效行）\n• srcGap = 1（源端自动跳过 UB 中防冲突的第 129 行 padding！）\n• dstGap = 128（目的端跳过另一 AIV 的 128 行，使 AIV0 写 [0..127]、AIV1 写 [128..255]，自动拼成完整 256×256 NZ！）',
+            loc: 'L492-L495',
+            code: `wait_intra_block(PIPE_MTE3, sub, kWvL1BSlotBase + l1_s);\nasc_copy_ub2l1(\n    l1b_wv[l1_s].ptr() + sub * 128 * 32, // 偏移0或4KB\n    ub_wv_nz[ub_s].ptr(),\n    8 /*nBurst*/, 128 /*len*/, 1 /*srcGap*/, 128 /*dstGap*/);\nset_intra_block(PIPE_MTE3, sub, kWvL1BSlotBase + l1_s);`,
+            activeNodes: ['aiv0_nz', 'aiv1_nz', 'l1b'],
+            activeEdges: ['v0_ub2l1', 'v1_ub2l1']
+          },
+          {
+            short: '⑤ AIC 消费 L1B → L0B',
+            title: '步骤 5：AIC 按半块独立等待信号，L1B → L0B 喂给 Cube 并归还槽位',
+            desc: 'AIC 循环 cd_stage_idx = 0, 1（各 128 列）：cd=0 只等 AIV0 的信号即可立刻搬运 L1B 前半区到 L0B 开算，无需等 AIV1！同理 cd=1 只等 AIV1。搬完后若 kAIVStreamsWv=true，AIC 发回 kWvL1BSlotBase 归还该槽位供下轮 K 块复用。',
+            loc: 'L268-L298',
+            code: `// cd_stage_idx=0 等 AIV0；cd_stage_idx=1 等 AIV1\nwait_intra_block(PIPE_MTE1, cd_stage_idx,\n                 kWvL1BSlotBase + l1_stage_idx);\ncopy_l1_to_l0b(l0b_tile, l1b_wv[l1_stage_idx], n_mad, k_mad);\nmad(l0c_tile, l0a_tile, l0b_tile, ...);\nset_intra_block(PIPE_MTE1, cd_stage_idx, kWvL1BSlotBase + l1_stage_idx);`,
+            activeNodes: ['l1b', 'aic_mte1', 'l0b', 'l0c'],
+            activeEdges: ['l1b_to_l0b', 'l0b_to_l0c', 'ret_s0', 'ret_s1']
+          }
+        ]
+      },
+      wv_mid: {
+        steps: [
+          {
+            short: '① AIC L0C → AIV UB',
+            title: '步骤 1：Wv 末块累加结束，AIC PIPE_FIX 将 BF16 直接搬入 AIV UB',
+            desc: 'Wv 的 K=4096（16 个 BLOCK_K）算完后，L0C[0] 和 L0C[1] 保存了 256 列结果。AIC 不写 GM，直接调用 copy_l0c_to_ub 写入 AIV0/AIV1 的 ub_epi_bf16，并置 kWvEpilogueSlot 通知 AIV。（M≤128 按列分给两 AIV；128<M≤256 按行对半拆）。',
+            loc: 'L300-L309',
+            code: `// 将 L0C FP32 结果转 BF16 直接写入 AIV UB\ncopy_l0c_to_ub(ub_epi_bf16, l0c_tile,\n    actual_m, MAD_N_WV /*128*/, DUAL_DST_DISABLE, sub);\nset_intra_block(PIPE_FIX, sub, kWvEpilogueSlot);`,
+            activeNodes: ['m_l0c', 'm_ub_bf16'],
+            activeEdges: ['l0c_to_ub']
+          },
+          {
+            short: '② UB 在线 MX32 量化',
+            title: '步骤 2：AIV Vector 执行 vf_quantize_mid（原地 FP8 + NZ + MX-NZ Scale）',
+            desc: 'AIV 收到 kWvEpilogueSlot 后，在 UB 内将 BF16 激活按每 32 元素一组量化为 FP8 E4M3（原地覆盖 BF16 缓冲），再重排为 4 个 32B 宽的 NZ 列存入 ub_epi_nz（pitch = num_rows | 1），同时 scatter 生成 MX-NZ 布局的 Scale 存入 ub_epi_sf。',
+            loc: 'L30-L104, L531',
+            code: `wait_intra_block(PIPE_V, sub, kWvEpilogueSlot + pass);\nvf_quantize_mid(ub_epi_bf16[pass], ub_epi_nz[pass],\n                ub_epi_sf[pass], num_rows);\nnotify<PIPE_V, PIPE_MTE3>(kMidFull, pass);`,
+            activeNodes: ['m_ub_bf16', 'm_ub_nz'],
+            activeEdges: ['ub_quant']
+          },
+          {
+            short: '③ UB → AIC L1A 直通',
+            title: '步骤 3（单 Tile 核心优化）：asc_copy_ub2l1 直写本核 O-proj 的 L1A & L1_SFA',
+            desc: '在 M ≤ 256（kSingleMBlock=true）时，AIV 的 PIPE_MTE3 直接调用两次 asc_copy_ub2l1：把量化好的 NZ 数据写入本核 AIC 的 l1a_o[0]，把 MX-NZ Scale 写入 l1_sfa_o[0]，随后置 kSelfMidReadySlot！AIC 立即就能启动 O-proj Step 0，彻底免除 GM 往返延迟。',
+            loc: 'L535-L541',
+            code: `// 单 M-tile 直接 UB→L1 注入本核 Step 0 输入！\nasc_copy_ub2l1(l1a_o[0] + half * BLOCK_M * 128 + row_off * 32,\n    ub_epi_nz[pass], 4, num_rows, pitch - num_rows, BLOCK_M - num_rows);\nasc_copy_ub2l1(l1_sfa_o[0] + half * sf_half + sf_off,\n    ub_epi_sf[pass], sf_bytes);\nset_intra_block(PIPE_MTE3, sub, kSelfMidReadySlot + pass);`,
+            activeNodes: ['m_ub_nz', 'm_l1a'],
+            activeEdges: ['ub_to_l1a']
+          },
+          {
+            short: '④ 同步写 GM 供他核 + AIC 开算',
+            title: '步骤 4：AIV 写回 GM 供其余 31 核，同时 AIC 直接从 L1A 开算 Step 0',
+            desc: 'AIV 紧接着用 asc_copy_ub2gm_align 将 NZ mid/mid_sf 写回 GM 并发 kMidStoredSlot 供其他 31 个核在 Step 1..31 读取；而本核 AIC 早在收到 kSelfMidReadySlot 时就已通过 L1A → L0A 启动了 O-proj Step 0 计算，读写完全并行！',
+            loc: 'L373-L387, L543-L558',
+            code: `// AIC 端（立刻开算 Step 0，不等 GM 写完）:\nwait_intra_block(PIPE_MTE1, sub, kSelfMidReadySlot);\ncopy_l1_to_l0a(l0a_tile, l1a_o[0], 0, k_mad_idx);\nmad(l0c_o_tile, l0a_tile, l0b_tile, ...);\n// AIV 端（并行写 GM 供他核消费）:\nasc_copy_ub2gm_align(mid_tile + ..., ub_epi_nz, ...);`,
+            activeNodes: ['m_ub_nz', 'm_gm_mid', 'm_l1a', 'm_l0a_o'],
+            activeEdges: ['ub_to_gm', 'l1a_to_l0a']
+          }
+        ]
+      }
+    };
+
+    function drawFlowBox(svg, x, y, w, h, title, sub, color, active, badge) {
+      const g = document.createElementNS(svgNS, 'g');
+      const rect = document.createElementNS(svgNS, 'rect');
+      rect.setAttribute('x', x);
+      rect.setAttribute('y', y);
+      rect.setAttribute('width', w);
+      rect.setAttribute('height', h);
+      rect.setAttribute('rx', 8);
+      rect.setAttribute('fill', active ? color : 'var(--card)');
+      rect.setAttribute('fill-opacity', active ? '0.18' : '0.85');
+      rect.setAttribute('stroke', active ? color : 'var(--border)');
+      rect.setAttribute('stroke-width', active ? '2.4' : '1.2');
+      g.appendChild(rect);
+
+      if (badge) {
+        const bRect = document.createElementNS(svgNS, 'rect');
+        bRect.setAttribute('x', x + 8);
+        bRect.setAttribute('y', y - 10);
+        bRect.setAttribute('width', badge.length * 7.4 + 14);
+        bRect.setAttribute('height', 19);
+        bRect.setAttribute('rx', 4);
+        bRect.setAttribute('fill', active ? color : 'var(--border)');
+        g.appendChild(bRect);
+
+        const bTxt = document.createElementNS(svgNS, 'text');
+        bTxt.setAttribute('x', x + 15);
+        bTxt.setAttribute('y', y + 3);
+        bTxt.setAttribute('font-size', '12');
+        bTxt.setAttribute('font-weight', '600');
+        bTxt.setAttribute('fill', active ? '#ffffff' : 'var(--foreground)');
+        bTxt.textContent = badge;
+        g.appendChild(bTxt);
+      }
+
+      const t1 = document.createElementNS(svgNS, 'text');
+      t1.setAttribute('x', x + 12);
+      t1.setAttribute('y', y + 26);
+      t1.setAttribute('font-size', '13');
+      t1.setAttribute('font-weight', '700');
+      t1.setAttribute('fill', 'var(--foreground)');
+      t1.textContent = title;
+      g.appendChild(t1);
+
+      if (sub) {
+        sub.split('\n').forEach((line, idx) => {
+          const t2 = document.createElementNS(svgNS, 'text');
+          t2.setAttribute('x', x + 12);
+          t2.setAttribute('y', y + 45 + idx * 17);
+          t2.setAttribute('font-size', '12');
+          t2.setAttribute('fill', 'var(--muted-foreground)');
+          t2.textContent = line;
+          g.appendChild(t2);
+        });
+      }
+      svg.appendChild(g);
+    }
+
+    function drawFlowArrow(svg, d, label, lx, ly, color, active, isSignal = false) {
+      const p = document.createElementNS(svgNS, 'path');
+      p.setAttribute('d', d);
+      p.setAttribute('fill', 'none');
+      p.setAttribute('stroke', active ? color : 'var(--border)');
+      p.setAttribute('stroke-width', active ? '2.6' : '1.4');
+      if (active) {
+        p.setAttribute('class', 'flow-active');
+      } else if (isSignal) {
+        p.setAttribute('stroke-dasharray', '4 4');
+      }
+      p.setAttribute('marker-end', active ? 'url(#flow-arrow-active)' : 'url(#flow-arrow-muted)');
+      svg.appendChild(p);
+
+      if (label) {
+        const t = document.createElementNS(svgNS, 'text');
+        t.setAttribute('x', lx);
+        t.setAttribute('y', ly);
+        t.setAttribute('text-anchor', 'middle');
+        t.setAttribute('font-size', '12');
+        t.setAttribute('font-weight', active ? '700' : '500');
+        t.setAttribute('fill', active ? color : 'var(--muted-foreground)');
+        t.textContent = label;
+        svg.appendChild(t);
+      }
+    }
+
+    function renderUb2Aic() {
+      const pathCfg = FLOW_PATHS[currentFlowPath];
+      const st = pathCfg.steps[flowStep];
+      const activeN = new Set(st.activeNodes);
+      const activeE = new Set(st.activeEdges);
+
+      // Step pills
+      const pills = document.getElementById('flow-step-pills');
+      pills.innerHTML = pathCfg.steps.map((s, idx) => `
+        <button onclick="setFlowStep(${idx})" class="px-2.5 py-1 rounded-md border text-xs font-medium cursor-pointer transition ${
+          idx === flowStep
+            ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-[var(--primary)]'
+            : 'bg-[var(--background)] text-[var(--foreground)] border-[var(--border)] hover:bg-[var(--card)]'
+        }">${s.short}</button>
+      `).join('');
+
+      // Explanation & Code
+      document.getElementById('flow-explain').innerHTML = `
+        <div class="font-semibold text-sm text-[var(--foreground)]">${st.title}</div>
+        <p class="text-[var(--muted-foreground)] leading-relaxed whitespace-pre-line">${st.desc}</p>
+      `;
+      document.getElementById('flow-code-loc').textContent = `v41f_wv_o_proj.hpp:${st.loc}`;
+      document.getElementById('flow-code').textContent = st.code;
+
+      const svg = document.getElementById('ub2aic-svg');
+      svg.innerHTML = '';
+
+      // Markers
+      const defs = document.createElementNS(svgNS, 'defs');
+      [
+        { id: 'flow-arrow-active', fill: 'var(--primary)' },
+        { id: 'flow-arrow-muted', fill: 'var(--muted-foreground)' }
+      ].forEach(mk => {
+        const marker = document.createElementNS(svgNS, 'marker');
+        marker.setAttribute('id', mk.id);
+        marker.setAttribute('viewBox', '0 0 10 10');
+        marker.setAttribute('refX', '8');
+        marker.setAttribute('refY', '5');
+        marker.setAttribute('markerWidth', '6');
+        marker.setAttribute('markerHeight', '6');
+        marker.setAttribute('orient', 'auto-start-reverse');
+        const path = document.createElementNS(svgNS, 'path');
+        path.setAttribute('d', 'M 0 1 L 10 5 L 0 9 z');
+        path.setAttribute('fill', mk.fill);
+        marker.appendChild(path);
+        defs.appendChild(marker);
+      });
+      svg.appendChild(defs);
+
+      if (currentFlowPath === 'wv_weight') {
+        // Region containers
+        const regions = [
+          { x: 16, y: 18, w: 144, h: 374, title: 'Global Memory (HBM)' },
+          { x: 186, y: 18, w: 396, h: 178, title: 'AIV0（subblock = 0，负责 Wv 行 0..127）' },
+          { x: 186, y: 214, w: 396, h: 178, title: 'AIV1（subblock = 1，负责 Wv 行 128..255）' },
+          { x: 632, y: 18, w: 452, h: 374, title: 'AIC Cube Core（同混合核内共享硬件直通）' }
+        ];
+        regions.forEach(r => {
+          const box = document.createElementNS(svgNS, 'rect');
+          box.setAttribute('x', r.x); box.setAttribute('y', r.y);
+          box.setAttribute('width', r.w); box.setAttribute('height', r.h);
+          box.setAttribute('rx', 10);
+          box.setAttribute('fill', 'var(--card)'); box.setAttribute('fill-opacity', '0.35');
+          box.setAttribute('stroke', 'var(--border)'); box.setAttribute('stroke-dasharray', '5 4');
+          svg.appendChild(box);
+          const lbl = document.createElementNS(svgNS, 'text');
+          lbl.setAttribute('x', r.x + 12); lbl.setAttribute('y', r.y + 18);
+          lbl.setAttribute('font-size', '12'); lbl.setAttribute('font-weight', '600');
+          lbl.setAttribute('fill', 'var(--muted-foreground)');
+          lbl.textContent = r.title;
+          svg.appendChild(lbl);
+        });
+
+        // GM box
+        drawFlowBox(svg, 28, 128, 120, 146, 'Wv 权重 B', 'ND [256, 256]\n前128行→AIV0\n后128行→AIV1\n(FP8 E4M3)', 'var(--chart-2)', activeN.has('gm_wv'), 'GM');
+
+        // AIV0 boxes
+        drawFlowBox(svg, 200, 62, 152, 112, 'ub_wv_raw', '128 × 256 ND\n(32 KB / stage)\nGM→UB 加载', 'var(--chart-2)', activeN.has('aiv0_raw'), 'UB Raw');
+        drawFlowBox(svg, 404, 62, 164, 112, 'ub_wv_nz', '8 列 × 129 行 × 32B\n128 有效 + 1 padding\n防 Bank Conflict', 'var(--chart-1)', activeN.has('aiv0_nz'), 'UB NZ');
+
+        // AIV1 boxes
+        drawFlowBox(svg, 200, 258, 152, 112, 'ub_wv_raw', '128 × 256 ND\n(32 KB / stage)\nGM→UB 加载', 'var(--chart-2)', activeN.has('aiv1_raw'), 'UB Raw');
+        drawFlowBox(svg, 404, 258, 164, 112, 'ub_wv_nz', '8 列 × 129 行 × 32B\n128 有效 + 1 padding\n防 Bank Conflict', 'var(--chart-1)', activeN.has('aiv1_nz'), 'UB NZ');
+
+        // AIC L1B Interleaved visual box
+        drawFlowBox(svg, 650, 56, 206, 212, 'l1b_wv[stage]', '完整 256 × 256 NZ (64 KB)\n8 个 K/32 分形列交错拼装：', 'var(--chart-3)', activeN.has('l1b'), 'AIC L1B');
+        // Draw interleaved stripes inside L1B to show AIV0/AIV1 interleaving across 8 K-fractals
+        for (let col = 0; col < 4; col++) {
+          const cx = 664 + col * 46;
+          const r0 = document.createElementNS(svgNS, 'rect');
+          r0.setAttribute('x', cx); r0.setAttribute('y', 142); r0.setAttribute('width', 38); r0.setAttribute('height', 46); r0.setAttribute('rx', 4);
+          r0.setAttribute('fill', 'var(--chart-1)'); r0.setAttribute('fill-opacity', activeN.has('l1b') ? '0.85' : '0.45');
+          svg.appendChild(r0);
+          const t0 = document.createElementNS(svgNS, 'text');
+          t0.setAttribute('x', cx + 19); t0.setAttribute('y', 169); t0.setAttribute('text-anchor', 'middle'); t0.setAttribute('font-size', '12'); t0.setAttribute('fill', '#fff'); t0.setAttribute('font-weight', '600');
+          t0.textContent = 'V0';
+          svg.appendChild(t0);
+
+          const r1 = document.createElementNS(svgNS, 'rect');
+          r1.setAttribute('x', cx); r1.setAttribute('y', 192); r1.setAttribute('width', 38); r1.setAttribute('height', 46); r1.setAttribute('rx', 4);
+          r1.setAttribute('fill', 'var(--chart-2)'); r1.setAttribute('fill-opacity', activeN.has('l1b') ? '0.85' : '0.45');
+          svg.appendChild(r1);
+          const t1 = document.createElementNS(svgNS, 'text');
+          t1.setAttribute('x', cx + 19); t1.setAttribute('y', 219); t1.setAttribute('text-anchor', 'middle'); t1.setAttribute('font-size', '12'); t1.setAttribute('fill', '#fff'); t1.setAttribute('font-weight', '600');
+          t1.textContent = 'V1';
+          svg.appendChild(t1);
+        }
+        const cap = document.createElementNS(svgNS, 'text');
+        cap.setAttribute('x', 753); cap.setAttribute('y', 256); cap.setAttribute('text-anchor', 'middle'); cap.setAttribute('font-size', '12'); cap.setAttribute('fill', 'var(--muted-foreground)');
+        cap.textContent = '列 0..7 (每列 V0:128行 + V1:128行)';
+        svg.appendChild(cap);
+
+        // AIC MTE1 / L0B / L0C
+        drawFlowBox(svg, 650, 294, 206, 82, 'AIC PIPE_MTE1 握手', 'cd=0 仅等 AIV0 信号\ncd=1 仅等 AIV1 信号\n用完归还 kWvL1BSlotBase', 'var(--chart-5)', activeN.has('aic_mte1'), 'Sync');
+        drawFlowBox(svg, 892, 74, 174, 122, 'L0B (双缓冲)', '128 × 128 FP8\ncopy_l1_to_l0b\n+ L0A 跨 N 复用', 'var(--chart-4)', activeN.has('l0b'), 'L0B');
+        drawFlowBox(svg, 892, 238, 174, 122, 'Cube → L0C', '2 × (M × 128)\nFP32 累加\nWv 输出', 'var(--chart-4)', activeN.has('l0c'), 'PIPE_M');
+
+        // Arrows
+        drawFlowArrow(svg, 'M 148 178 C 174 178, 174 118, 200 118', 'MTE2', 173, 134, 'var(--primary)', activeE.has('gm_to_v0'));
+        drawFlowArrow(svg, 'M 148 224 C 174 224, 174 314, 200 314', 'MTE2', 173, 292, 'var(--primary)', activeE.has('gm_to_v1'));
+        drawFlowArrow(svg, 'M 352 118 L 404 118', 'PIPE_V', 378, 108, 'var(--primary)', activeE.has('v0_nd2nz'));
+        drawFlowArrow(svg, 'M 352 314 L 404 314', 'PIPE_V', 378, 304, 'var(--primary)', activeE.has('v1_nd2nz'));
+        drawFlowArrow(svg, 'M 568 118 C 612 118, 612 162, 650 162', 'ub2l1 (offset 0)', 608, 102, 'var(--primary)', activeE.has('v0_ub2l1'));
+        drawFlowArrow(svg, 'M 568 314 C 612 314, 612 216, 650 216', 'ub2l1 (+4KB)', 608, 336, 'var(--primary)', activeE.has('v1_ub2l1'));
+        drawFlowArrow(svg, 'M 856 135 L 892 135', 'MTE1', 874, 125, 'var(--primary)', activeE.has('l1b_to_l0b'));
+        drawFlowArrow(svg, 'M 979 196 L 979 238', 'MAD', 1004, 222, 'var(--primary)', activeE.has('l0b_to_l0c'));
+
+        // Signal return arrows (AIC MTE1 -> AIV0/AIV1)
+        drawFlowArrow(svg, 'M 650 326 C 608 326, 616 142, 568 142', '', 0, 0, 'var(--chart-5)', activeE.has('init_s0') || activeE.has('ret_s0'), true);
+        drawFlowArrow(svg, 'M 650 348 C 605 348, 610 340, 568 340', '空槽位信号', 606, 366, 'var(--chart-5)', activeE.has('init_s1') || activeE.has('ret_s1'), true);
+      } else {
+        // Path B: Wv mid output (L0C -> UB -> L1A & GM)
+        const regions = [
+          { x: 16, y: 18, w: 224, h: 374, title: '阶段 1 末尾：AIC Cube' },
+          { x: 268, y: 18, w: 410, h: 374, title: 'AIV0 / AIV1（在线 MX32 量化引擎）' },
+          { x: 706, y: 18, w: 378, h: 212, title: '阶段 2 Step 0：本核 AIC（片上直通）' },
+          { x: 706, y: 248, w: 378, h: 144, title: 'Global Memory（供其余 31 个核）' }
+        ];
+        regions.forEach(r => {
+          const box = document.createElementNS(svgNS, 'rect');
+          box.setAttribute('x', r.x); box.setAttribute('y', r.y);
+          box.setAttribute('width', r.w); box.setAttribute('height', r.h);
+          box.setAttribute('rx', 10);
+          box.setAttribute('fill', 'var(--card)'); box.setAttribute('fill-opacity', '0.35');
+          box.setAttribute('stroke', 'var(--border)'); box.setAttribute('stroke-dasharray', '5 4');
+          svg.appendChild(box);
+          const lbl = document.createElementNS(svgNS, 'text');
+          lbl.setAttribute('x', r.x + 12); lbl.setAttribute('y', r.y + 18);
+          lbl.setAttribute('font-size', '12'); lbl.setAttribute('font-weight', '600');
+          lbl.setAttribute('fill', 'var(--muted-foreground)');
+          lbl.textContent = r.title;
+          svg.appendChild(lbl);
+        });
+
+        drawFlowBox(svg, 34, 128, 188, 152, 'L0C Wv 累加结果', '2 × (M × 128) FP32\nPIPE_FIX 转 BF16\n直发 UB 不落 GM\n发 kWvEpilogueSlot', 'var(--chart-1)', activeN.has('m_l0c'), 'AIC L0C');
+        drawFlowBox(svg, 286, 128, 166, 152, 'ub_epi_bf16', 'BF16 激活输入\n随后原地覆写为\nFP8 E4M3 (ND)\n省 50% UB 空间', 'var(--chart-3)', activeN.has('m_ub_bf16'), 'UB 输入');
+        drawFlowBox(svg, 494, 128, 166, 152, 'ub_epi_nz + sf', '4 列 NZ (pitch|1)\n+ MX-NZ Scale\n等待 PIPE_MTE3\n双路写出', 'var(--chart-3)', activeN.has('m_ub_nz'), 'UB 量化输出');
+        drawFlowBox(svg, 724, 66, 164, 140, 'l1a_o[0] + sfa', '本核 Step 0 激活\n直接 NZ 写入 L1\n置 SelfMidReady\n零 GM 往返延迟！', 'var(--chart-4)', activeN.has('m_l1a'), 'AIC L1A');
+        drawFlowBox(svg, 922, 66, 146, 140, 'L0A → O MAD', '无需等全局 Sync\n立即累加 Step 0\n掩盖他核写 GM', 'var(--chart-4)', activeN.has('m_l0a_o'), 'AIC Cube');
+        drawFlowBox(svg, 724, 286, 344, 88, 'GM mid + mid_sf（NZ / MX-NZ 布局）', 'asc_copy_ub2gm_align 写回并置 kMidStoredSlot\n供其余 31 核在 Step 1..31 零转换加载（kSrcIsNZ=true）', 'var(--chart-5)', activeN.has('m_gm_mid'), 'HBM / L2');
+
+        drawFlowArrow(svg, 'M 222 204 L 286 204', 'L0C→UB', 254, 192, 'var(--primary)', activeE.has('l0c_to_ub'));
+        drawFlowArrow(svg, 'M 452 204 L 494 204', '量化', 473, 192, 'var(--primary)', activeE.has('ub_quant'));
+        drawFlowArrow(svg, 'M 660 176 C 692 176, 692 136, 724 136', 'ub2l1', 691, 122, 'var(--primary)', activeE.has('ub_to_l1a'));
+        drawFlowArrow(svg, 'M 660 236 C 692 236, 692 330, 724 330', 'ub2gm', 691, 304, 'var(--primary)', activeE.has('ub_to_gm'));
+        drawFlowArrow(svg, 'M 888 136 L 922 136', 'MTE1', 905, 124, 'var(--primary)', activeE.has('l1a_to_l0a'));
+      }
+    }
+
+    window.setFlowStep = function(idx) {
+      flowStep = idx;
+      renderUb2Aic();
+    };
+
+    const svgNS = 'http://www.w3.org/2000/svg';
+
+    function renderConfigStrip() {
+      const m = MODES[currentMode];
+      const strip = document.getElementById('config-strip');
+      strip.innerHTML = m.summary.map(item => `
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-lg px-3 py-2 min-w-0">
+          <div class="text-[var(--muted-foreground)] truncate">${item.k}</div>
+          <div class="font-mono font-semibold text-[var(--foreground)] mt-0.5 truncate">${item.v}</div>
+        </div>
+      `).join('');
+
+      const notes = document.getElementById('mode-notes');
+      notes.innerHTML = m.notes.map(n => `
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3.5 space-y-1">
+          <div class="font-semibold text-[var(--foreground)]">${n.title}</div>
+          <p class="text-[var(--muted-foreground)] leading-relaxed">${n.body}</p>
+        </div>
+      `).join('');
+    }
+
+    function renderTimeline() {
+      const m = MODES[currentMode];
+      const sched = buildCausalTimeline(currentMode);
+      cachedSchedule = sched;
+
+      // Runtime causality assertion: every dependency MUST satisfy end(from) <= start(to)
+      for (const e of sched.edges) {
+        const f = sched.byId[e.from], t = sched.byId[e.to];
+        if (f.end > t.start) {
+          console.error('Causality violation:', e.from, f.end, '>', e.to, t.start);
+        }
+      }
+
+      const svg = document.getElementById('timeline-svg');
+      svg.innerHTML = '';
+
+      const leftPad = 110;
+      const rightPad = 24;
+      const topPad = 36;
+      const rowH = 44;
+      const barH = 27;
+      const pxPerTick = 4.0;
+      const totalW = Math.max(1180, Math.ceil(leftPad + sched.maxEnd * pxPerTick + rightPad));
+      const totalH = topPad + m.lanes.length * rowH + 12;
+      svg.setAttribute('viewBox', `0 0 ${totalW} ${totalH}`);
+      svg.style.minWidth = `${totalW}px`;
+
+      const tx = (tick) => leftPad + tick * pxPerTick;
+
+      // Defs for arrow markers
+      const defs = document.createElementNS(svgNS, 'defs');
+      [
+        { id: 'arrow-block', fill: 'var(--primary)' },
+        { id: 'arrow-soft', fill: 'var(--muted-foreground)' }
+      ].forEach(mk => {
+        const marker = document.createElementNS(svgNS, 'marker');
+        marker.setAttribute('id', mk.id);
+        marker.setAttribute('viewBox', '0 0 10 10');
+        marker.setAttribute('refX', '8');
+        marker.setAttribute('refY', '5');
+        marker.setAttribute('markerWidth', '6');
+        marker.setAttribute('markerHeight', '6');
+        marker.setAttribute('orient', 'auto');
+        const path = document.createElementNS(svgNS, 'path');
+        path.setAttribute('d', 'M 0 1 L 10 5 L 0 9 z');
+        path.setAttribute('fill', mk.fill);
+        marker.appendChild(path);
+        defs.appendChild(marker);
+      });
+      svg.appendChild(defs);
+
+      // Vertical time grid ticks
+      const tickStep = 20;
+      for (let t = 0; t <= sched.maxEnd + 10; t += tickStep) {
+        const x = tx(t);
+        const line = document.createElementNS(svgNS, 'line');
+        line.setAttribute('x1', x);
+        line.setAttribute('x2', x);
+        line.setAttribute('y1', topPad - 6);
+        line.setAttribute('y2', totalH - 6);
+        line.setAttribute('stroke', 'var(--border)');
+        line.setAttribute('stroke-opacity', t % 40 === 0 ? '0.6' : '0.28');
+        line.setAttribute('stroke-dasharray', '3 3');
+        svg.appendChild(line);
+
+        if (t % 40 === 0) {
+          const lbl = document.createElementNS(svgNS, 'text');
+          lbl.setAttribute('x', x);
+          lbl.setAttribute('y', 22);
+          lbl.setAttribute('text-anchor', 'middle');
+          lbl.setAttribute('font-size', '12');
+          lbl.setAttribute('font-family', 'ui-monospace, SFMono-Regular, monospace');
+          lbl.setAttribute('fill', 'var(--muted-foreground)');
+          lbl.textContent = `t=${t}`;
+          svg.appendChild(lbl);
+        }
+      }
+
+      // Lane rows
+      const laneY = {};
+      m.lanes.forEach((lane, i) => {
+        const y = topPad + i * rowH;
+        laneY[lane.id] = y;
+
+        if (i === 4 || i === 7) {
+          const sep = document.createElementNS(svgNS, 'line');
+          sep.setAttribute('x1', 0);
+          sep.setAttribute('x2', totalW);
+          sep.setAttribute('y1', y - 1);
+          sep.setAttribute('y2', y - 1);
+          sep.setAttribute('stroke', 'var(--border)');
+          sep.setAttribute('stroke-width', '1.4');
+          svg.appendChild(sep);
+        }
+
+        const bg = document.createElementNS(svgNS, 'rect');
+        bg.setAttribute('x', 0);
+        bg.setAttribute('y', y);
+        bg.setAttribute('width', totalW);
+        bg.setAttribute('height', rowH);
+        bg.setAttribute('fill', i % 2 === 0 ? 'transparent' : 'var(--card)');
+        bg.setAttribute('fill-opacity', i % 2 === 0 ? '0' : '0.35');
+        svg.appendChild(bg);
+
+        const lbl = document.createElementNS(svgNS, 'text');
+        lbl.setAttribute('x', 10);
+        lbl.setAttribute('y', y + 19);
+        lbl.setAttribute('font-size', '12');
+        lbl.setAttribute('font-weight', '600');
+        lbl.setAttribute('fill', 'var(--foreground)');
+        lbl.textContent = lane.name;
+        svg.appendChild(lbl);
+
+        const sub = document.createElementNS(svgNS, 'text');
+        sub.setAttribute('x', 10);
+        sub.setAttribute('y', y + 35);
+        sub.setAttribute('font-size', '12');
+        sub.setAttribute('fill', 'var(--muted-foreground)');
+        sub.textContent = lane.sub;
+        svg.appendChild(sub);
+      });
+
+      // Related block ids when a block is selected
+      const relatedIds = new Set();
+      if (selectedBlockId && sched.byId[selectedBlockId]) {
+        relatedIds.add(selectedBlockId);
+        sched.edges.forEach(e => {
+          if (e.from === selectedBlockId || e.to === selectedBlockId) {
+            relatedIds.add(e.from);
+            relatedIds.add(e.to);
+          }
+        });
+      }
+
+      // Draw scheduled blocks
+      sched.blocks.forEach(b => {
+        const y = laneY[b.lane] + (rowH - barH) / 2;
+        const bx = tx(b.start);
+        const bw = Math.max(16, (b.end - b.start) * pxPerTick - 2);
+        const g = document.createElementNS(svgNS, 'g');
+        const isDimmed = selectedBlockId && !relatedIds.has(b.id);
+        const isSelected = selectedBlockId === b.id;
+
+        const rect = document.createElementNS(svgNS, 'rect');
+        rect.setAttribute('x', bx);
+        rect.setAttribute('y', y);
+        rect.setAttribute('width', bw);
+        rect.setAttribute('height', barH);
+        rect.setAttribute('rx', 5);
+        rect.setAttribute('fill', b.color);
+        rect.setAttribute('fill-opacity', '0.88');
+        rect.setAttribute('class', `pipe-block ${isDimmed ? 'dimmed' : ''} ${isSelected ? 'selected' : ''}`);
+        rect.addEventListener('click', () => selectBlock(b.id));
+        g.appendChild(rect);
+
+        if (bw >= 24) {
+          const text = document.createElementNS(svgNS, 'text');
+          text.setAttribute('x', bx + bw / 2);
+          text.setAttribute('y', y + 18);
+          text.setAttribute('text-anchor', 'middle');
+          text.setAttribute('font-size', '12');
+          text.setAttribute('font-weight', '600');
+          text.setAttribute('fill', '#ffffff');
+          text.setAttribute('pointer-events', 'none');
+          const maxChars = Math.max(3, Math.floor((bw - 4) / 7.2));
+          text.textContent = b.label.length > maxChars ? b.label.slice(0, maxChars - 1) + '…' : b.label;
+          g.appendChild(text);
+        }
+
+        svg.appendChild(g);
+      });
+
+      // Draw strictly forward causal edges (x1 <= x2 guaranteed!)
+      if (syncFilter !== 'none') {
+        sched.edges.forEach(e => {
+          const isRelated = selectedBlockId && (e.from === selectedBlockId || e.to === selectedBlockId);
+          if (!isRelated) {
+            if (syncFilter === 'cross' && !e.isCrossCore) return;
+            if (syncFilter === 'blocking' && !e.isBlocking) return;
+            if (!e.isCrossLane) return;
+          }
+
+          const fromB = sched.byId[e.from];
+          const toB = sched.byId[e.to];
+          const x1 = tx(fromB.end) - 2;
+          const y1 = laneY[fromB.lane] + rowH / 2;
+          const x2 = tx(toB.start);
+          const y2 = laneY[toB.lane] + rowH / 2;
+
+          const dimmed = selectedBlockId && !isRelated;
+          const highlight = isRelated || (e.isBlocking && e.isCrossCore);
+
+          // Pure forward curve (when x2 ≈ x1, use subtle vertical-first bend so arrow still enters from left!)
+          const dx = Math.max(0, x2 - x1);
+          const c1x = x1 + Math.max(10, dx * 0.45);
+          const c2x = x2 - Math.max(10, dx * 0.45);
+          const dPath = dx < 4
+            ? `M ${x1} ${y1} C ${x1 + 12} ${y1}, ${x2 - 12} ${y2}, ${x2} ${y2}`
+            : `M ${x1} ${y1} C ${c1x} ${y1}, ${c2x} ${y2}, ${x2} ${y2}`;
+
+          const p = document.createElementNS(svgNS, 'path');
+          p.setAttribute('d', dPath);
+          p.setAttribute('fill', 'none');
+          p.setAttribute('stroke', highlight ? 'var(--primary)' : 'var(--muted-foreground)');
+          p.setAttribute('stroke-width', isRelated ? '2.4' : (highlight ? '1.6' : '1.15'));
+          if (!highlight) p.setAttribute('stroke-dasharray', '3 3');
+          p.setAttribute('stroke-opacity', dimmed ? '0.08' : (isRelated ? '1' : (highlight ? '0.82' : '0.45')));
+          p.setAttribute('marker-end', highlight ? 'url(#arrow-block)' : 'url(#arrow-soft)');
+          p.setAttribute('pointer-events', 'none');
+          svg.appendChild(p);
+        });
+      }
+
+      svg.addEventListener('click', (e) => {
+        if (e.target === svg) {
+          selectedBlockId = null;
+          renderTimeline();
+          renderInspector(null);
+        }
+      });
+    }
+
+    function selectBlock(id) {
+      selectedBlockId = (selectedBlockId === id) ? null : id;
+      renderTimeline();
+      const b = (selectedBlockId && cachedSchedule) ? cachedSchedule.byId[selectedBlockId] : null;
+      renderInspector(b);
+    }
+
+    function renderInspector(b) {
+      const badge = document.getElementById('insp-badge');
+      const title = document.getElementById('insp-title');
+      const desc = document.getElementById('insp-desc');
+      const meta = document.getElementById('insp-meta');
+
+      if (!b) {
+        badge.textContent = MODES[currentMode].label;
+        title.textContent = '点击任意流水块，查看精确时间戳、前驱阻塞与下游唤醒';
+        desc.textContent = '本图由离散事件因果调度器实时计算：每个块严格满足 start ≥ max(同管线空闲时间, 全部前驱依赖的 end)，绝无倒流箭头。实线高亮箭头表示真正造成跨核等待的「关键阻塞边」，例如 Wv k0 中 AIC MTE1 的 L0 k0 严格在 AIV0/AIV1 的 ub2l1 k0 结束后才开始。';
+        meta.innerHTML = '';
+        return;
+      }
+
+      badge.textContent = `${b.stage} · t=${b.start}→${b.end}`;
+      title.textContent = `${b.label}（${b.lane}）`;
+      desc.textContent = b.desc;
+
+      const predsHtml = b.preds.length
+        ? b.preds.map(p => `<div class="font-mono ${p.isBlocking ? 'text-[var(--primary)] font-semibold' : 'text-[var(--muted-foreground)]'}">← ${p.label} (end=${p.end}${p.isBlocking ? ' ★阻塞' : ''})</div>`).join('')
+        : '<div class="text-[var(--muted-foreground)]">无跨管线前驱</div>';
+
+      const succsHtml = b.succs.length
+        ? b.succs.map(s => `<div class="font-mono ${s.isBlocking ? 'text-[var(--primary)] font-semibold' : 'text-[var(--muted-foreground)]'}">→ ${s.label} (start=${s.start}${s.isBlocking ? ' ★解锁' : ''})</div>`).join('')
+        : '<div class="text-[var(--muted-foreground)]">无跨管线后继</div>';
+
+      meta.innerHTML = `
+        <div class="rounded border border-[var(--card-border)] bg-[var(--card)] px-2.5 py-1.5 space-y-0.5">
+          <div class="text-[var(--muted-foreground)]">前驱等待（end ≤ ${b.start}）</div>
+          ${predsHtml}
+        </div>
+        <div class="rounded border border-[var(--card-border)] bg-[var(--card)] px-2.5 py-1.5 space-y-0.5">
+          <div class="text-[var(--muted-foreground)]">下游唤醒（start ≥ ${b.end}）</div>
+          ${succsHtml}
+        </div>
+        <div class="rounded border border-[var(--card-border)] bg-[var(--card)] px-2.5 py-1.5">
+          <div class="text-[var(--muted-foreground)]">同步信号 / 策略</div>
+          <div class="font-mono font-medium text-[var(--foreground)] mt-0.5 break-all">${b.slot}</div>
+        </div>
+        <div class="rounded border border-[var(--card-border)] bg-[var(--card)] px-2.5 py-1.5">
+          <div class="text-[var(--muted-foreground)]">源码位置</div>
+          <div class="font-mono font-medium text-[var(--foreground)] mt-0.5">v41f_wv_o_proj.hpp:${b.code}</div>
+        </div>
+      `;
+    }
+
+    function renderRing() {
+      const m = MODES[currentMode];
+      const grid = document.getElementById('core-grid');
+      const strip = document.getElementById('mid-strip');
+      const status = document.getElementById('ring-status-pill');
+      const detail = document.getElementById('core-detail');
+
+      document.getElementById('ring-step').value = ringStep;
+      document.getElementById('ring-step-label').textContent = `${ringStep} / 31`;
+
+      const isSelf = ringStep === 0;
+      const isHalfSplit = m.singleMBlock && (ringStep === 0 || ringStep === 1);
+      if (isSelf && m.singleMBlock) {
+        status.textContent = 'Step 0 · UB→L1 片上直通（零 GM 往返）';
+        status.style.borderColor = 'var(--chart-3)';
+      } else if (m.singleMBlock && ringStep === 1) {
+        status.textContent = 'Step 1 · Half-K 拆分同步（H0 已预取，H1 同步）';
+        status.style.borderColor = 'var(--chart-5)';
+      } else {
+        status.textContent = `Step ${ringStep} · 32 核零冲突环形读取 GM/L2 NZ mid`;
+        status.style.borderColor = 'var(--chart-4)';
+      }
+
+      const selKBlock = (selectedCore + ringStep) % 32;
+
+      grid.innerHTML = Array.from({ length: 32 }, (_, c) => {
+        const kBlk = (c + ringStep) % 32;
+        const grp = Math.floor(c / 4);
+        const isSel = c === selectedCore;
+        const bgStyle = isSel
+          ? 'background: var(--primary); color: var(--primary-foreground); border-color: var(--primary);'
+          : (isSelf && m.singleMBlock
+            ? 'background: color-mix(in srgb, var(--chart-3) 18%, var(--background)); border-color: var(--chart-3);'
+            : 'background: var(--background); border-color: var(--card-border);');
+        return `
+          <button onclick="selectCore(${c})" class="rounded-lg border p-1.5 text-left transition cursor-pointer" style="${bgStyle}">
+            <div class="flex items-center justify-between text-xs font-mono font-semibold">
+              <span>C${c}</span>
+              <span class="opacity-75">G${grp}</span>
+            </div>
+            <div class="text-xs font-mono mt-0.5 truncate">读 K${kBlk}</div>
+          </button>
+        `;
+      }).join('');
+
+      strip.innerHTML = Array.from({ length: 32 }, (_, k) => {
+        const ownerGrp = Math.floor(k / 4);
+        const isReadBySel = k === selKBlock;
+        const isOwnedBySel = k === selectedCore;
+        let style = 'background: var(--background); border-color: var(--card-border);';
+        if (isReadBySel) {
+          style = 'background: var(--chart-4); color: #ffffff; border-color: var(--chart-4);';
+        } else if (isOwnedBySel) {
+          style = 'background: color-mix(in srgb, var(--chart-3) 28%, var(--background)); border-color: var(--chart-3);';
+        }
+        return `
+          <div class="rounded border px-1 py-1.5 text-center font-mono text-xs" style="${style}" title="mid K-block ${k}（由 Core ${k} / Group ${ownerGrp} 产出）">
+            K${k}
+          </div>
+        `;
+      }).join('');
+
+      const grp = Math.floor(selectedCore / 4);
+      const wvN = (selectedCore % 4) * 256;
+      const oN = selectedCore * 160;
+      const sourceText = (ringStep === 0 && m.singleMBlock)
+        ? '本核 AIV 通过 UB→L1 直接注入 l1a_o[0]（零 GM 往返）'
+        : `从 GM/L2 读取由 Core ${selKBlock}（Group ${Math.floor(selKBlock / 4)}）产出的 NZ 分块`;
+
+      detail.innerHTML = `
+        <div class="flex items-center justify-between">
+          <span class="font-semibold text-[var(--foreground)]">跟踪 Core ${selectedCore}</span>
+          <span class="font-mono px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--border)]">O-proj 列 [${oN}..${oN + 159}]</span>
+        </div>
+        <div class="space-y-1 text-[var(--muted-foreground)] leading-relaxed">
+          <div><span class="text-[var(--foreground)] font-medium">阶段 1（产出）：</span>Group ${grp}，Wv 输出列 [${wvN}..${wvN + 255}] → 写入 <span class="font-mono text-[var(--foreground)]">mid K${selectedCore}</span></div>
+          <div><span class="text-[var(--foreground)] font-medium">阶段 2（Step ${ringStep} 消费）：</span><span class="font-mono text-[var(--foreground)]">K${selKBlock}</span>（列 [${selKBlock * 256}..${selKBlock * 256 + 255}]）</div>
+          <div><span class="text-[var(--foreground)] font-medium">数据来源：</span>${sourceText}</div>
+          <div><span class="text-[var(--foreground)] font-medium">写回对齐：</span>Y 起始偏移 ${oN * 2} B（% 128 = ${(oN * 2) % 128} B → ${(oN * 2) % 128 === 64 ? '先写 32 列对齐再写 128 列' : '先写 128 列再写 32 列'}）</div>
+        </div>
+      `;
+    }
+
+    window.selectCore = function(c) {
+      selectedCore = c;
+      renderRing();
+    };
+
+    function renderBar(containerId, legendId, items, capKB, totalId) {
+      const bar = document.getElementById(containerId);
+      const leg = document.getElementById(legendId);
+      const usedKB = items.reduce((acc, x) => acc + (x.muted ? 0 : x.kb), 0);
+      const spanKB = items.reduce((acc, x) => acc + x.kb, 0);
+      document.getElementById(totalId).textContent = `${usedKB.toFixed(1)} KB 活跃 / 峰值 ${spanKB.toFixed(1)} KB（总 ${capKB} KB）`;
+
+      bar.innerHTML = items.map(x => {
+        const pct = (x.kb / capKB) * 100;
+        return `
+          <div style="width:${pct}%; background:${x.color}; opacity:${x.muted ? 0.3 : 0.88};"
+               class="h-full flex items-center justify-center overflow-hidden px-1 text-xs font-mono font-semibold border-r border-[var(--background)] last:border-r-0 ${x.muted ? 'text-[var(--muted-foreground)]' : 'text-white'}"
+               title="${x.name}: ${x.kb} KB">
+            ${pct > 11 ? `${x.kb}K` : ''}
+          </div>
+        `;
+      }).join('');
+
+      leg.innerHTML = items.map(x => `
+        <span class="inline-flex items-center gap-1.5 text-[var(--muted-foreground)]">
+          <span class="w-2.5 h-2.5 rounded-sm inline-block" style="background:${x.color}; opacity:${x.muted ? 0.35 : 0.9};"></span>
+          <span>${x.name}</span>
+          <span class="font-mono text-[var(--foreground)]">${x.kb}KB</span>
+        </span>
+      `).join('');
+    }
+
+    function renderMemory() {
+      const m = MODES[currentMode];
+      const l1WvPeak = m.l1.wv.reduce((a, b) => a + b.kb, 0);
+      const l1OPeak = m.l1.o.reduce((a, b) => a + b.kb, 0);
+      const ubPeak = Math.max(
+        m.ub.wv.reduce((a, b) => a + b.kb, 0),
+        m.ub.epi.reduce((a, b) => a + b.kb, 0)
+      );
+
+      document.getElementById('l1-badge').textContent = `峰值 ${Math.max(l1WvPeak, l1OPeak)} / 512 KB`;
+      document.getElementById('ub-badge').textContent = `kORegionBase=${m.ub.baseKB}KB · 峰值 ${ubPeak.toFixed(1)} / 256 KB`;
+
+      renderBar('l1-wv-bar', 'l1-wv-legend', m.l1.wv, 512, 'l1-wv-total');
+      renderBar('l1-o-bar', 'l1-o-legend', m.l1.o, 512, 'l1-o-total');
+      renderBar('ub-wv-bar', 'ub-wv-legend', m.ub.wv, 256, 'ub-wv-total');
+      renderBar('ub-epi-bar', 'ub-epi-legend', m.ub.epi, 256, 'ub-epi-total');
+    }
+
+    function renderAll() {
+      renderConfigStrip();
+      renderUb2Aic();
+      renderTimeline();
+      renderInspector(null);
+      renderRing();
+      renderMemory();
+    }
+
+    // Mode switch buttons
+    document.querySelectorAll('.mode-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.mode-btn').forEach(b => b.dataset.active = 'false');
+        btn.dataset.active = 'true';
+        currentMode = btn.dataset.mode;
+        selectedBlockId = null;
+        renderAll();
+      });
+    });
+
+    // Tab switch buttons
+    document.querySelectorAll('.tab-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.tab-btn').forEach(b => b.dataset.active = 'false');
+        btn.dataset.active = 'true';
+        const target = btn.dataset.tab;
+        ['ub2aic', 'timeline', 'ring', 'memory'].forEach(t => {
+          document.getElementById(`panel-${t}`).classList.toggle('hidden', t !== target);
+        });
+      });
+    });
+
+    // UB->AIC path switch & stepper
+    document.querySelectorAll('.path-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.path-btn').forEach(b => b.dataset.active = 'false');
+        btn.dataset.active = 'true';
+        currentFlowPath = btn.dataset.path;
+        flowStep = 0;
+        renderUb2Aic();
+      });
+    });
+
+    document.getElementById('flow-prev').addEventListener('click', () => {
+      const len = FLOW_PATHS[currentFlowPath].steps.length;
+      flowStep = (flowStep - 1 + len) % len;
+      renderUb2Aic();
+    });
+
+    document.getElementById('flow-next').addEventListener('click', () => {
+      const len = FLOW_PATHS[currentFlowPath].steps.length;
+      flowStep = (flowStep + 1) % len;
+      renderUb2Aic();
+    });
+
+    document.getElementById('flow-play').addEventListener('click', (e) => {
+      if (flowTimer) {
+        clearInterval(flowTimer);
+        flowTimer = null;
+        e.target.textContent = '▶ 自动演示';
+      } else {
+        e.target.textContent = '⏸ 暂停演示';
+        flowTimer = setInterval(() => {
+          const len = FLOW_PATHS[currentFlowPath].steps.length;
+          flowStep = (flowStep + 1) % len;
+          renderUb2Aic();
+        }, 1800);
+      }
+    });
+
+    // Sync filter
+    document.getElementById('sync-filter').addEventListener('change', (e) => {
+      syncFilter = e.target.value;
+      renderTimeline();
+    });
+
+    // Ring step slider & play
+    document.getElementById('ring-step').addEventListener('input', (e) => {
+      ringStep = Number(e.target.value);
+      renderRing();
+    });
+
+    document.getElementById('ring-play').addEventListener('click', (e) => {
+      if (ringTimer) {
+        clearInterval(ringTimer);
+        ringTimer = null;
+        e.target.textContent = '▶ 播放步进';
+      } else {
+        e.target.textContent = '⏸ 暂停';
+        ringTimer = setInterval(() => {
+          ringStep = (ringStep + 1) % 32;
+          renderRing();
+        }, 650);
+      }
+    });
+
+        const themeBtn = document.getElementById("theme-toggle");
+    function updateThemeBtn() {
+      const isDark = document.documentElement.classList.contains("dark");
+      themeBtn.textContent = isDark ? "☀ 浅色" : "☾ 深色";
+    }
+    themeBtn.addEventListener("click", () => {
+      document.documentElement.classList.toggle("dark");
+      const isDark = document.documentElement.classList.contains("dark");
+      localStorage.setItem("opvis-theme", isDark ? "dark" : "light");
+      updateThemeBtn();
+      window.dispatchEvent(new Event("themechange"));
+    });
+    updateThemeBtn();
+    window.addEventListener("themechange", renderAll);
+    renderAll();
+  </script>
+</body>
+</html>

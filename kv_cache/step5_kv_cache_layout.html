@@ -1,0 +1,2018 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Step 5 KV Cache 物理布局可视化 (LBNHC (Ascend) vs BLNHC (vllm) vs LBNHC (ROCm))</title>
+  <style>
+    :root {
+      --background: #f8fafc;
+      --card: #ffffff;
+      --card-border: #e2e8f0;
+      --border: #cbd5e1;
+      --foreground: #0f172a;
+      --muted-foreground: #64748b;
+      --primary: #2563eb;
+      --primary-foreground: #ffffff;
+      --chart-1: #2563eb;
+      --chart-2: #10b981;
+      --chart-3: #f59e0b;
+      --chart-4: #06b6d4;
+      --chart-5: #ec4899;
+      --chart-6: #8b5cf6;
+      --chart-7: #14b8a6;
+      --chart-8: #f97316;
+      --success: #16a34a;
+      --warning: #d97706;
+      --error: #dc2626;
+    }
+    html.dark {
+      --background: #0b1120;
+      --card: #111827;
+      --card-border: #1f2937;
+      --border: #334155;
+      --foreground: #f1f5f9;
+      --muted-foreground: #94a3b8;
+      --primary: #3b82f6;
+      --primary-foreground: #ffffff;
+      --chart-1: #60a5fa;
+      --chart-2: #34d399;
+      --chart-3: #fbbf24;
+      --chart-4: #22d3ee;
+      --chart-5: #f472b6;
+      --chart-6: #a78bfa;
+      --chart-7: #2dd4bf;
+      --chart-8: #fb923c;
+      --success: #22c55e;
+      --warning: #f59e0b;
+      --error: #f87171;
+    }
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      padding: 20px;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      background: var(--background);
+      color: var(--foreground);
+      font-size: 14px;
+      -webkit-font-smoothing: antialiased;
+    }
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+    }
+    .shell {
+      max-width: 1160px;
+      margin: 0 auto;
+      border-radius: 12px;
+      border: 1px solid var(--card-border);
+      background: var(--card);
+      padding: 20px;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+      user-select: none;
+    }
+    .stack > * + * {
+      margin-top: 14px;
+    }
+    .header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .title {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 600;
+      line-height: 1.4;
+    }
+    .subtitle {
+      margin: 2px 0 0;
+      font-size: 12px;
+      color: var(--muted-foreground);
+    }
+    .theme-btn {
+      padding: 4px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: transparent;
+      color: var(--muted-foreground);
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .theme-btn:hover {
+      color: var(--foreground);
+    }
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--card-border);
+    }
+    .topbar-left {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+    .mtp-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--background);
+      color: var(--muted-foreground);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease;
+    }
+    .mtp-toggle:hover {
+      color: var(--foreground);
+    }
+    .mtp-toggle.active {
+      border-color: var(--primary);
+      color: var(--primary);
+      background: color-mix(in srgb, var(--primary) 10%, transparent);
+    }
+    .mtp-toggle input {
+      margin: 0;
+      accent-color: var(--primary);
+      cursor: pointer;
+    }
+    .tabs {
+      display: inline-flex;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--background);
+      padding: 2px;
+      font-size: 12px;
+    }
+    .tab-btn {
+      border: none;
+      background: transparent;
+      color: var(--muted-foreground);
+      padding: 6px 12px;
+      border-radius: 4px;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background-color 120ms ease, color 120ms ease;
+    }
+    .tab-btn:hover {
+      color: var(--foreground);
+    }
+    .tab-btn.active {
+      background: var(--primary);
+      color: var(--primary-foreground);
+    }
+    .status-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 9999px;
+      font-size: 12px;
+      font-weight: 500;
+      border: 1px solid var(--success);
+      color: var(--success);
+      background: color-mix(in srgb, var(--success) 12%, transparent);
+    }
+    .status-badge.warn {
+      border-color: var(--warning);
+      color: var(--warning);
+      background: color-mix(in srgb, var(--warning) 12%, transparent);
+    }
+    .legend-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--muted-foreground);
+    }
+    .legend-items {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .swatch {
+      width: 10px;
+      height: 10px;
+      border-radius: 2px;
+      display: inline-block;
+    }
+    .swatch-pad {
+      background-color: color-mix(in srgb, var(--error) 12%, var(--card));
+      background-image: repeating-linear-gradient(
+        -45deg,
+        transparent,
+        transparent 2px,
+        color-mix(in srgb, var(--error) 45%, transparent) 2px,
+        color-mix(in srgb, var(--error) 45%, transparent) 4px
+      );
+      border: 1px solid color-mix(in srgb, var(--error) 65%, transparent);
+    }
+
+    /* Zoom & Quick-Jump Toolbar */
+    .viewport-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--card-border);
+      background: var(--background);
+      font-size: 12px;
+    }
+    .tool-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+    .tool-label {
+      color: var(--muted-foreground);
+      font-size: 11px;
+      margin-right: 2px;
+    }
+    .pill-btn {
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--muted-foreground);
+      padding: 3px 8px;
+      border-radius: 5px;
+      font-size: 11px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 100ms ease;
+    }
+    .pill-btn:hover {
+      color: var(--foreground);
+      border-color: var(--foreground);
+    }
+    .pill-btn.active {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: var(--primary-foreground);
+    }
+    .pill-btn.alert {
+      border-color: color-mix(in srgb, var(--error) 55%, var(--border));
+      color: var(--error);
+      background: color-mix(in srgb, var(--error) 8%, var(--card));
+    }
+    .pill-btn.alert:hover {
+      border-color: var(--error);
+      background: color-mix(in srgb, var(--error) 16%, var(--card));
+    }
+    .zoom-hint {
+      color: var(--muted-foreground);
+      font-size: 11px;
+    }
+
+    /* Minimap Overview */
+    .minimap-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .minimap-wrap.hidden {
+      display: none;
+    }
+    .minimap-label {
+      width: 166px;
+      flex-shrink: 0;
+      text-align: right;
+      padding-right: 4px;
+      font-size: 11px;
+      color: var(--muted-foreground);
+    }
+    .minimap-track {
+      position: relative;
+      flex: 1;
+      height: 20px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+      background: var(--background);
+      overflow: hidden;
+      cursor: pointer;
+    }
+    .minimap-seg {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      pointer-events: none;
+    }
+    .minimap-brush {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      border: 2px solid var(--primary);
+      background: color-mix(in srgb, var(--primary) 16%, transparent);
+      border-radius: 3px;
+      cursor: grab;
+      z-index: 5;
+    }
+    .minimap-brush:active {
+      cursor: grabbing;
+    }
+
+    /* Synchronized Sticky-Label Diagram Shell */
+    .diagram-shell {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+    }
+    .diagram-labels {
+      width: 166px;
+      flex-shrink: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .diagram-scroll {
+      flex: 1;
+      min-width: 0;
+      overflow-x: auto;
+      overflow-y: hidden;
+      padding-bottom: 6px;
+      cursor: grab;
+      scrollbar-width: thin;
+    }
+    .diagram-scroll.dragging {
+      cursor: grabbing;
+    }
+    .diagram-inner {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      min-width: 100%;
+    }
+    .row-label {
+      text-align: right;
+      padding-right: 4px;
+      line-height: 1.25;
+      font-size: 12px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+    }
+    .row-label.h-ruler { height: 20px; justify-content: flex-end; color: var(--muted-foreground); }
+    .row-label.h-phys { height: 46px; }
+    .row-label.h-div { height: 20px; }
+    .row-label.h-group { height: 34px; }
+    .row-label-title {
+      font-weight: 500;
+      white-space: nowrap;
+    }
+    .row-label-title.strong {
+      font-weight: 600;
+    }
+    .row-label-sub {
+      font-size: 11px;
+      color: var(--muted-foreground);
+      white-space: nowrap;
+    }
+    .row-label-sub .pad-tag {
+      color: var(--error);
+      font-weight: 500;
+    }
+    .ruler-canvas {
+      position: relative;
+      height: 20px;
+      font-size: 11px;
+      color: var(--muted-foreground);
+    }
+    .ruler-tick {
+      position: absolute;
+      bottom: 1px;
+      white-space: nowrap;
+      pointer-events: none;
+    }
+    .bar-phys {
+      position: relative;
+      height: 46px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--background);
+      overflow: hidden;
+    }
+    .bar-group {
+      position: relative;
+      height: 34px;
+      border-radius: 4px;
+      border: 1px solid var(--card-border);
+      background: var(--background);
+      overflow: hidden;
+    }
+    .divider-caption {
+      height: 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 11px;
+      color: var(--muted-foreground);
+      white-space: nowrap;
+    }
+    .grid-line {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      border-left: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+      pointer-events: none;
+      z-index: 3;
+    }
+    .grid-line.strong {
+      border-left: 1.5px solid color-mix(in srgb, var(--foreground) 34%, transparent);
+    }
+    .sep-line {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      border-left: 2px dashed var(--warning);
+      pointer-events: none;
+      z-index: 6;
+    }
+    .pad-boundary-line {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      border-left: 1.5px dashed color-mix(in srgb, var(--error) 75%, transparent);
+      pointer-events: none;
+      z-index: 6;
+    }
+    .empty-zone-bg {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      background: color-mix(in srgb, var(--error) 5%, transparent);
+      pointer-events: none;
+      z-index: 1;
+    }
+    .seg-cell {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      cursor: pointer;
+      font-size: 11px;
+      white-space: nowrap;
+      z-index: 2;
+    }
+    .seg-cell.stacked {
+      flex-direction: column;
+      line-height: 1.05;
+      gap: 1px;
+    }
+    .seg-cell .cell-top {
+      font-size: 10px;
+      font-weight: 600;
+    }
+    .seg-cell .cell-bot {
+      font-size: 9px;
+      opacity: 0.78;
+    }
+    .seg-cell.bordered {
+      border-right: 1px solid var(--background);
+    }
+    .seg-cell:hover, .seg-cell.pinned {
+      filter: brightness(1.12);
+      z-index: 12;
+      outline: 1.5px solid var(--foreground);
+      outline-offset: -1.5px;
+    }
+    .seg-cell.mtp-accent {
+      box-shadow: inset 0 2.5px 0 var(--warning) !important;
+    }
+    .pad-cell {
+      color: var(--error);
+      background-color: color-mix(in srgb, var(--error) 12%, var(--card));
+      background-image: repeating-linear-gradient(
+        -45deg,
+        transparent,
+        transparent 3px,
+        color-mix(in srgb, var(--error) 28%, transparent) 3px,
+        color-mix(in srgb, var(--error) 28%, transparent) 6px
+      );
+      box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--error) 70%, transparent);
+    }
+    .pad-cell.bordered {
+      border-right: 1px dashed color-mix(in srgb, var(--error) 55%, var(--border));
+    }
+    .seg-cell.block-pad-focus {
+      opacity: 1 !important;
+      outline: 1.5px solid var(--error);
+      outline-offset: -1px;
+      background-color: color-mix(in srgb, var(--error) 30%, var(--card));
+      min-width: 2px;
+      z-index: 9;
+    }
+    .seg-cell.block-cell-focus {
+      opacity: 1 !important;
+      filter: saturate(1.35) brightness(1.06);
+      outline: 1.5px solid var(--foreground);
+      outline-offset: -1px;
+      min-width: 2px;
+      z-index: 8;
+    }
+    .diagram-inner.block-focus-mode .seg-cell:not(.block-cell-focus):not(.block-pad-focus):not(:hover):not(.pinned) {
+      opacity: 0.16 !important;
+    }
+    .minimap-track.block-focus-mode .minimap-seg:not(.block-mini-focus) {
+      opacity: 0.16;
+    }
+    .minimap-seg.block-mini-focus {
+      opacity: 1;
+      min-width: 2px;
+      filter: saturate(1.5) brightness(1.05);
+      z-index: 3;
+    }
+    .block-pad-box {
+      margin-top: 6px;
+      padding-top: 6px;
+      border-top: 1px dashed var(--card-border);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .block-pad-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 11px;
+    }
+    .block-pad-stat.warn {
+      color: var(--error);
+      font-weight: 600;
+    }
+    .block-pad-stat.ok {
+      color: var(--success);
+      font-weight: 500;
+    }
+
+    /* Inspector */
+    .inspector-grid {
+      display: grid;
+      grid-template-columns: 7fr 5fr;
+      gap: 12px;
+      padding-top: 12px;
+      border-top: 1px solid var(--card-border);
+      font-size: 12px;
+    }
+    @media (max-width: 760px) {
+      body { padding: 10px; }
+      .diagram-labels, .minimap-label { width: 116px; }
+      .inspector-grid { grid-template-columns: 1fr; }
+    }
+    .inspector-card {
+      background: var(--background);
+      border: 1px solid var(--card-border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .inspector-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .inspector-title {
+      font-weight: 600;
+    }
+    .pin-badge {
+      font-size: 10px;
+      padding: 1px 6px;
+      border-radius: 999px;
+      border: 1px solid var(--primary);
+      color: var(--primary);
+      cursor: pointer;
+    }
+    .inspector-muted {
+      color: var(--muted-foreground);
+      line-height: 1.45;
+    }
+    .kv-strip {
+      display: flex;
+      height: 24px;
+      border-radius: 4px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      font-size: 11px;
+    }
+    .kv-half {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      white-space: nowrap;
+      overflow: hidden;
+      padding: 0 4px;
+    }
+    .kv-half + .kv-half {
+      border-left: 1px solid var(--border);
+    }
+    .kv-cell {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 11px;
+      white-space: nowrap;
+      overflow: hidden;
+      padding: 0 3px;
+    }
+    .kv-cell + .kv-cell {
+      border-left: 1px solid var(--border);
+    }
+    .kv-cell.kv-tok-gap {
+      border-left: 2px solid var(--foreground);
+    }
+    .kv-cell.kv-ellipsis {
+      flex: 0.7;
+      color: var(--muted-foreground);
+      background: var(--card);
+    }
+  </style>
+</head>
+<body>
+  <div class="shell stack">
+    <div class="header">
+      <div>
+        <h1 id="page-title" class="title">Step 5 KV Cache 真实规模物理显存布局可视化</h1>
+        <p id="page-subtitle" class="subtitle"></p>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;">
+        <a href="../index.html" class="theme-btn" style="text-decoration:none;">← 返回首页</a>
+        <button id="theme-toggle" class="theme-btn">切换亮/暗色</button>
+      </div>
+    </div>
+
+    <div class="topbar">
+      <div class="topbar-left">
+        <div class="tabs">
+          <button id="tab-ascend" class="tab-btn">LBNHC (Ascend)</button>
+          <button id="tab-blnhc" class="tab-btn">BLNHC (vllm)</button>
+          <button id="tab-rocm" class="tab-btn">LBNHC (ROCm)</button>
+        </div>
+        <label id="mtp-toggle-label" class="mtp-toggle">
+          <input id="mtp-toggle" type="checkbox" />
+          <span>开启 MTP (+3 层 SWA → 72 层)</span>
+        </label>
+      </div>
+      <div id="status-badge" class="status-badge"></div>
+    </div>
+
+    <div class="legend-bar">
+      <span id="legend-alloc"></span>
+      <div id="legend-items" class="legend-items"></div>
+    </div>
+
+    <div class="viewport-toolbar">
+      <div class="tool-group" id="zoom-controls">
+        <span class="tool-label">缩放</span>
+        <button class="pill-btn" data-zoom="1">1× 全景</button>
+        <button class="pill-btn" data-zoom="4">4×</button>
+        <button class="pill-btn" data-zoom="8">8×</button>
+        <button class="pill-btn" data-zoom="16">16×</button>
+        <button class="pill-btn" data-zoom="32">32×</button>
+        <button class="pill-btn" id="zoom-out" title="缩小">−</button>
+        <button class="pill-btn" id="zoom-in" title="放大">+</button>
+        <span id="zoom-readout" class="mono zoom-hint">1×</span>
+      </div>
+      <div class="tool-group" id="quick-jumps"></div>
+    </div>
+
+    <div id="minimap-wrap" class="minimap-wrap hidden">
+      <div class="minimap-label mono">全景导航 (可拖拽)</div>
+      <div id="minimap-track" class="minimap-track"></div>
+    </div>
+
+    <div id="diagram" class="diagram-shell">
+      <div id="diagram-labels" class="diagram-labels"></div>
+      <div id="diagram-scroll" class="diagram-scroll">
+        <div id="diagram-inner" class="diagram-inner"></div>
+      </div>
+    </div>
+
+    <div class="inspector-grid">
+      <div id="inspector-left" class="inspector-card"></div>
+      <div id="inspector-right" class="inspector-card"></div>
+    </div>
+  </div>
+
+  <script>
+    if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+      document.documentElement.classList.add('dark');
+    }
+    document.getElementById('theme-toggle').onclick = () => {
+      document.documentElement.classList.toggle('dark');
+    };
+
+    // Real Step-5-Preview Architecture (TP=4, 1 KV head/rank, head_dim=192, BF16, block_size=32)
+    // 92 text layers = 23 DSA (L3, L7, ..., L91) + 69 SWA (remaining), + 3 MTP dense SWA (L92..L94)
+    const NUM_DSA = 23;
+    const MAIN_PAGE = 24;   // 2(K+V) * 1 head * 192 * 2B * 32 tok = 24 KiB
+    const SUM_PAGE = 1;     // 4 regions * 256B FP8 = 1 KiB (ROCm scales 24x -> 24 KiB @ bs=768)
+    const RING_PAGE = 24;   // 24 rows * 1 KiB/row = 24 KiB
+    const ASCEND_MAIN_SPLIT_PCT = 78; // 78% for 23 main rows, 22% zoomed for 23 1-KiB summary rows
+
+    const DSA_LAYER_IDS = Array.from({ length: NUM_DSA }, (_, i) => i * 4 + 3); // 3, 7, ..., 91
+    const SWA_MAIN_IDS = [];
+    for (let i = 0; i < 92; i++) {
+      if (i % 4 !== 3) SWA_MAIN_IDS.push(i); // 69 main SWA layers
+    }
+    const MTP_ITEMS = [
+      { id: 92, name: 'MTP M0 (L92)', short: 'M0', isMtp: true },
+      { id: 93, name: 'MTP M1 (L93)', short: 'M1', isMtp: true },
+      { id: 94, name: 'MTP M2 (L94)', short: 'M2', isMtp: true },
+    ];
+    const ALL_SWA_ITEMS = (mtp) => {
+      const base = SWA_MAIN_IDS.map(id => ({ id, name: `SWA L${id}`, short: `W${id}`, isMtp: false }));
+      return mtp ? base.concat(MTP_ITEMS) : base;
+    };
+
+    const OWNERS = [
+      { id: 'dsa',  label: 'DSA+Sum',         rocmLabel: 'DSA (独立组)',     short: 'DSA',  color: 'var(--chart-1)' },
+      { id: 'sum',  label: 'Summary (独立组)', rocmLabel: 'Summary (独立组)', short: 'Sum',  color: 'var(--chart-6)' },
+      { id: 'swa0', label: 'SWA-0',           rocmLabel: 'SWA-0',           short: 'SWA0', color: 'var(--chart-2)' },
+      { id: 'swa1', label: 'SWA-1',           rocmLabel: 'SWA-1',           short: 'SWA1', color: 'var(--chart-4)' },
+      { id: 'swa2', label: 'SWA-2',           rocmLabel: 'SWA-2',           short: 'SWA2', color: 'var(--chart-5)' },
+      { id: 'swa3', label: 'SWA-3',           rocmLabel: 'SWA-3',           short: 'SWA3', color: 'var(--chart-7)' },
+      { id: 'ring', label: 'Ring',            rocmLabel: 'Ring',            short: 'Ring', color: 'var(--chart-3)' },
+    ];
+    const SWA_COLORS = ['var(--chart-2)', 'var(--chart-4)', 'var(--chart-5)', 'var(--chart-7)'];
+
+    const state = {
+      mode: 'ascend',
+      mtp: false,
+      zoom: 1,
+      hoverInfo: null,
+      pinnedInfo: null,
+      pinnedIdx: null,
+    };
+
+    let renderedInfos = [];
+    let cachedLayout = null; // { cfg, tracks, spans, pads, intervals }
+    let activeHighlightBlock = null;
+
+    function getModeConfig() {
+      // Every non-Ring group owns 2 blocks; Tail Ring owns 1 block (1 block/req)
+      if (state.mode === 'rocm') {
+        if (state.mtp) {
+          // 7 groups: G0 DSA (2 blk), G1 Sum (2 blk), G2..G5 SWA (4x2 blk), G6 Ring (1 blk) => 13 blocks
+          const numBlocks = 13;
+          return {
+            numBlocks,
+            envelopeKb: NUM_DSA * MAIN_PAGE, // 552 KiB
+            backingKb: numBlocks * NUM_DSA * MAIN_PAGE, // 7176 KiB
+            mainRegionKb: numBlocks * NUM_DSA * MAIN_PAGE,
+            owners: ['dsa', 'dsa', 'sum', 'sum', 'swa0', 'swa0', 'swa1', 'swa1', 'swa2', 'swa2', 'swa3', 'swa3', 'ring'],
+            groupCount: 7,
+            swaGroups: 4,
+            swaPerGroup: 18,
+          };
+        }
+        const numBlocks = 11;
+        return {
+          numBlocks,
+          envelopeKb: NUM_DSA * MAIN_PAGE, // 552 KiB
+          backingKb: numBlocks * NUM_DSA * MAIN_PAGE, // 6072 KiB
+          mainRegionKb: numBlocks * NUM_DSA * MAIN_PAGE,
+          owners: ['dsa', 'dsa', 'sum', 'sum', 'swa0', 'swa0', 'swa1', 'swa1', 'swa2', 'swa2', 'ring'],
+          groupCount: 6,
+          swaGroups: 3,
+          swaPerGroup: 23,
+        };
+      }
+      if (state.mode === 'blnhc') {
+        // Real Step-5 TP4 BF16 bs=32: 23*24 + 23*1 = 575 KiB -> aligned to lcm(6K,1K)=6K => 576 KiB
+        // 5 groups: G0 DSA+Sum (2 blk), G1..G3 SWA (3x2 blk), G4 Ring (1 blk) => 9 blocks
+        const numBlocks = 9;
+        return {
+          numBlocks,
+          envelopeKb: 576,
+          backingKb: numBlocks * 576, // 5184 KiB
+          mainRegionKb: numBlocks * 576,
+          owners: ['dsa', 'dsa', 'swa0', 'swa0', 'swa1', 'swa1', 'swa2', 'swa2', 'ring'],
+          groupCount: 5,
+          swaGroups: 3,
+          swaPerGroup: state.mtp ? 24 : 23,
+        };
+      }
+      // ascend (LBNHC + Alias): envelope = 23*24 + 23*1 = 575 KiB
+      if (state.mtp) {
+        // 6 groups: G0 DSA+Sum (2 blk), G1..G4 SWA (4x2 blk), G5 Ring (1 blk) => 11 blocks
+        const numBlocks = 11;
+        return {
+          numBlocks,
+          envelopeKb: 575,
+          backingKb: numBlocks * 575, // 6325 KiB
+          mainRegionKb: numBlocks * NUM_DSA * MAIN_PAGE, // 6072 KiB
+          owners: ['dsa', 'dsa', 'swa0', 'swa0', 'swa1', 'swa1', 'swa2', 'swa2', 'swa3', 'swa3', 'ring'],
+          groupCount: 6,
+          swaGroups: 4,
+          swaPerGroup: 18,
+        };
+      }
+      const numBlocks = 9;
+      return {
+        numBlocks,
+        envelopeKb: 575,
+        backingKb: numBlocks * 575, // 5175 KiB
+        mainRegionKb: numBlocks * NUM_DSA * MAIN_PAGE, // 4968 KiB
+        owners: ['dsa', 'dsa', 'swa0', 'swa0', 'swa1', 'swa1', 'swa2', 'swa2', 'ring'],
+        groupCount: 5,
+        swaGroups: 3,
+        swaPerGroup: 23,
+      };
+    }
+
+    const ownerMeta = (id) => {
+      const m = OWNERS.find(o => o.id === id);
+      if (!m) return { label: id, color: 'var(--primary)' };
+      return { ...m, label: state.mode === 'rocm' ? m.rocmLabel : m.label };
+    };
+
+    function kbToPct(kb, cfg) {
+      const c = cfg || getModeConfig();
+      if (state.mode === 'ascend') {
+        const split = c.mainRegionKb;
+        const sumRegion = c.backingKb - split;
+        if (kb <= split) return (kb / split) * ASCEND_MAIN_SPLIT_PCT;
+        return ASCEND_MAIN_SPLIT_PCT + ((kb - split) / sumRegion) * (100 - ASCEND_MAIN_SPLIT_PCT);
+      }
+      // Strictly linear for BLNHC and ROCm so every 24 KiB layer has identical visual width
+      return (kb / c.backingKb) * 100;
+    }
+
+    function getGroupTracks(cfg) {
+      const c = cfg || getModeConfig();
+      const layerSpan = MAIN_PAGE * c.numBlocks;
+      const sumSpan = SUM_PAGE * c.numBlocks;
+      const allSwa = ALL_SWA_ITEMS(state.mtp);
+
+      // Upstream vLLM splits layers via stride slicing: layers[i::num_groups]
+      const swaChunks = Array.from({ length: c.swaGroups }, (_, g) =>
+        allSwa.filter((_, idx) => idx % c.swaGroups === g)
+      );
+
+      if (state.mode === 'rocm') {
+        const dsaLayers = DSA_LAYER_IDS.map((lid, r) => ({
+          name: `DSA L${lid} (Row ${r})`, short: `D${lid}`, row: r,
+          offset: r * layerSpan, page: MAIN_PAGE, color: 'var(--chart-1)', kind: 'kv',
+        }));
+        const sumLayers = DSA_LAYER_IDS.map((lid, r) => ({
+          name: `SUM L${lid} (24×·Row ${r})`, short: `S${lid}`, row: r,
+          offset: r * layerSpan, page: MAIN_PAGE, color: 'var(--chart-6)', kind: 'sum',
+        }));
+        const swaTracks = swaChunks.map((chunk, g) => {
+          const color = SWA_COLORS[g];
+          const hasMtp = chunk.some(x => x.isMtp);
+          const sub = state.mtp
+            ? `18×24K${hasMtp ? ' (含MTP)' : ''} · 空5层`
+            : `23×24K (满载)`;
+          return {
+            groupId: `swa${g}`,
+            title: `G${g + 2} · SWA-${g}`,
+            sub,
+            layers: chunk.map((item, r) => ({
+              name: `${item.name} (Row ${r})`, short: item.short, row: r,
+              offset: r * layerSpan, page: MAIN_PAGE, color, kind: 'kv', isMtp: item.isMtp,
+            })),
+          };
+        });
+        const ringLayers = DSA_LAYER_IDS.map((lid, r) => ({
+          name: `RING L${lid} (Row ${r})`, short: `R${lid}`, row: r,
+          offset: r * layerSpan, page: RING_PAGE, color: 'var(--chart-3)', kind: 'ring',
+        }));
+        return [
+          { groupId: 'dsa', title: 'G0 · DSA', sub: '23×24K (bs=32)', layers: dsaLayers },
+          { groupId: 'sum', title: 'G1 · Summary', sub: '23×24K (bs=768)', layers: sumLayers },
+          ...swaTracks,
+          { groupId: 'ring', title: `G${c.swaGroups + 2} · Tail Ring`, sub: '23×24K (1块/req)', layers: ringLayers },
+        ];
+      }
+
+      if (state.mode === 'blnhc') {
+        const dsaLayers = [
+          ...DSA_LAYER_IDS.map((lid, r) => ({
+            name: `DSA L${lid} (#${r})`, short: `D${lid}`, row: r,
+            intraOff: r * MAIN_PAGE, page: MAIN_PAGE, color: 'var(--chart-1)', kind: 'kv',
+          })),
+          ...DSA_LAYER_IDS.map((lid, r) => ({
+            name: `SUM L${lid} (#${r})`, short: `S${lid}`, row: NUM_DSA + r,
+            intraOff: NUM_DSA * MAIN_PAGE + r * SUM_PAGE, page: SUM_PAGE, color: 'var(--chart-6)', kind: 'sum',
+          })),
+        ];
+        const swaTracks = swaChunks.map((chunk, g) => {
+          const color = SWA_COLORS[g];
+          const sub = state.mtp ? `24×24K (含M${g}·满载)` : `23×24K (552K)`;
+          return {
+            groupId: `swa${g}`,
+            title: `G${g + 1} · SWA-${g}`,
+            sub,
+            layers: chunk.map((item, r) => ({
+              name: `${item.name} (#${r})`, short: item.short, row: r,
+              intraOff: r * MAIN_PAGE, page: MAIN_PAGE, color, kind: 'kv', isMtp: item.isMtp,
+            })),
+          };
+        });
+        const ringLayers = DSA_LAYER_IDS.map((lid, r) => ({
+          name: `RING L${lid} (#${r})`, short: `R${lid}`, row: r,
+          intraOff: r * RING_PAGE, page: RING_PAGE, color: 'var(--chart-3)', kind: 'ring',
+        }));
+        return [
+          { groupId: 'dsa', title: 'G0 · DSA+Sum', sub: '23×24K + 23×1K', layers: dsaLayers },
+          ...swaTracks,
+          { groupId: 'ring', title: 'G4 · Tail Ring', sub: '23×24K (552K)', layers: ringLayers },
+        ];
+      }
+
+      // ascend (LBNHC + Alias)
+      const dsaLayers = [
+        ...DSA_LAYER_IDS.map((lid, r) => ({
+          name: `DSA L${lid} (Row ${r})`, short: `D${lid}`, row: r,
+          offset: r * layerSpan, page: MAIN_PAGE, color: 'var(--chart-1)', kind: 'kv',
+        })),
+        ...DSA_LAYER_IDS.map((lid, r) => ({
+          name: `SUM L${lid} (Row ${NUM_DSA + r})`, short: `S${lid}`, row: NUM_DSA + r,
+          offset: c.mainRegionKb + r * sumSpan, page: SUM_PAGE, color: 'var(--chart-6)', kind: 'sum',
+        })),
+      ];
+      const swaTracks = swaChunks.map((chunk, g) => {
+        const color = SWA_COLORS[g];
+        const hasMtp = chunk.some(x => x.isMtp);
+        const sub = state.mtp
+          ? `18×24K${hasMtp ? ' (含MTP)' : ''} · 空5层+Sum`
+          : `23×24K · Sum闲置`;
+        return {
+          groupId: `swa${g}`,
+          title: `G${g + 1} · SWA-${g}`,
+          sub,
+          layers: chunk.map((item, r) => ({
+            name: `${item.name} (Row ${r})`, short: item.short, row: r,
+            offset: r * layerSpan, page: MAIN_PAGE, color, kind: 'kv', isMtp: item.isMtp,
+          })),
+        };
+      });
+      const ringLayers = DSA_LAYER_IDS.map((lid, r) => ({
+        name: `RING L${lid} (Row ${r})`, short: `R${lid}`, row: r,
+        offset: r * layerSpan, page: RING_PAGE, color: 'var(--chart-3)', kind: 'ring',
+      }));
+      return [
+        { groupId: 'dsa', title: 'G0 · DSA+Sum', sub: '23×24K + 23×1K (满载)', layers: dsaLayers },
+        ...swaTracks,
+        { groupId: 'ring', title: `G${c.swaGroups + 1} · Tail Ring`, sub: '23×24K · Sum闲置', layers: ringLayers },
+      ];
+    }
+
+    function buildActiveSpans(tracks, cfg) {
+      const spans = [];
+      for (const t of tracks) {
+        for (let b = 0; b < cfg.numBlocks; b++) {
+          if (cfg.owners[b] !== t.groupId) continue;
+          for (const l of t.layers) {
+            const start = state.mode === 'blnhc'
+              ? b * cfg.envelopeKb + l.intraOff
+              : l.offset + b * l.page;
+            const end = start + l.page;
+            spans.push({
+              groupId: t.groupId,
+              group: t.title,
+              layer: l.name,
+              short: l.short,
+              row: l.row,
+              block: b,
+              start,
+              end,
+              page: l.page,
+              layerStride: state.mode === 'blnhc' ? l.page : l.page * cfg.numBlocks,
+              blockStride: state.mode === 'blnhc' ? cfg.envelopeKb : l.page,
+              color: l.color,
+              kind: l.kind,
+              isMtp: !!l.isMtp,
+            });
+          }
+        }
+      }
+      return spans;
+    }
+
+    function buildPaddingSpans(tracks, cfg) {
+      const pads = [];
+      if (state.mode === 'blnhc') {
+        for (const t of tracks) {
+          const usedKb = t.layers.reduce((acc, l) => acc + l.page, 0);
+          const padKb = cfg.envelopeKb - usedKb;
+          if (padKb <= 0) continue;
+          for (let b = 0; b < cfg.numBlocks; b++) {
+            if (cfg.owners[b] !== t.groupId) continue;
+            const start = b * cfg.envelopeKb + usedKb;
+            const end = (b + 1) * cfg.envelopeKb;
+            const isAlign = padKb === 1;
+            const reason = isAlign
+              ? `G0 有效 575K (23×24K + 23×1K)，按 lcm(6K, 1K) = 6K 对齐至 576K，尾部 1 KiB 对齐 Padding。`
+              : `${t.title} 有效 552K (23×24K)，尾部 24 KiB 为 G0 的 Summary+对齐预留区；因 b${b} 归属本组无法转借给其他组。${t.groupId.startsWith('swa') ? '（开启 MTP 后 3 层 MTP 将刚好填满此 24K 尾空！）' : ''}`;
+            pads.push({
+              groupId: t.groupId,
+              group: t.title,
+              block: b,
+              start,
+              end,
+              padKb,
+              totalGroupPadKb: padKb,
+              emptyLayerPadKb: 0,
+              sumPadKb: isAlign ? 0 : padKb,
+              alignPadKb: isAlign ? 1 : 0,
+              usedKb,
+              envelopeKb: cfg.envelopeKb,
+              padKind: isAlign ? 'align_pad' : 'tail_pad',
+              shortLabel: isAlign ? '1K' : `pad 24K`,
+              reason,
+            });
+          }
+        }
+        return pads;
+      }
+
+      // Layer-outer (ascend / rocm): enumerate every canonical row (offset, page, rowIdx)
+      const canonicalMap = new Map();
+      for (const t of tracks) {
+        for (const l of t.layers) {
+          const key = `${l.offset}:${l.page}`;
+          if (!canonicalMap.has(key)) {
+            canonicalMap.set(key, { offset: l.offset, page: l.page, kind: l.kind, row: l.row });
+          }
+        }
+      }
+      const canonicalSlots = Array.from(canonicalMap.values()).sort((a, b) => a.offset - b.offset);
+
+      for (const t of tracks) {
+        const usedKeys = new Set(t.layers.map(l => `${l.offset}:${l.page}`));
+        const usedKb = t.layers.reduce((acc, l) => acc + l.page, 0);
+        const totalGroupPadKb = cfg.envelopeKb - usedKb;
+        let emptyLayerPadKb = 0;
+        let sumPadKb = 0;
+        for (const slot of canonicalSlots) {
+          if (usedKeys.has(`${slot.offset}:${slot.page}`)) continue;
+          if (slot.page === SUM_PAGE) sumPadKb += slot.page;
+          else emptyLayerPadKb += slot.page;
+        }
+        for (let b = 0; b < cfg.numBlocks; b++) {
+          if (cfg.owners[b] !== t.groupId) continue;
+          for (const slot of canonicalSlots) {
+            if (usedKeys.has(`${slot.offset}:${slot.page}`)) continue;
+            const start = slot.offset + b * slot.page;
+            const end = start + slot.page;
+            const isSum = slot.page === SUM_PAGE;
+            const reason = isSum
+              ? `Row ${slot.row} Summary 独占区 (1 KiB/层)：b${b} 已归属 ${t.title}，共 23 个 Summary 槽位 (23 KiB) 闲置且无法借给 G0。`
+              : `Row ${slot.row} 空层槽位 (24 KiB/层)：开启 MTP 后 72 层 SWA 被 group_size=23 拆成 4 组 × 18 层，${t.title} 止步 Row 17，Row 18..22 共 5 层 (120 KiB) 随 b${b} 闲置浪费！`;
+            pads.push({
+              groupId: t.groupId,
+              group: t.title,
+              block: b,
+              row: slot.row,
+              start,
+              end,
+              padKb: slot.page,
+              totalGroupPadKb,
+              emptyLayerPadKb,
+              sumPadKb,
+              alignPadKb: 0,
+              usedKb,
+              envelopeKb: cfg.envelopeKb,
+              padKind: isSum ? 'sum_pad' : 'layer_pad',
+              shortLabel: isSum ? 'p' : `空R${slot.row}`,
+              reason,
+            });
+          }
+        }
+      }
+      return pads;
+    }
+
+    function computePhysicalIntervals(spans, pads, backingKb) {
+      // Exact partition: spans + pads are already pairwise disjoint intervals covering [0, backingKb)
+      const all = [];
+      for (const s of spans) all.push({ start: s.start, end: s.end, owners: [s], padOwners: [] });
+      for (const p of pads) all.push({ start: p.start, end: p.end, owners: [], padOwners: [p] });
+      all.sort((a, b) => a.start - b.start);
+      // Verify & fill any unexpected gap cleanly
+      const intervals = [];
+      let cursor = 0;
+      for (const item of all) {
+        if (item.start > cursor) {
+          intervals.push({ start: cursor, end: item.start, owners: [], padOwners: [] });
+        }
+        intervals.push(item);
+        cursor = Math.max(cursor, item.end);
+      }
+      if (cursor < backingKb) {
+        intervals.push({ start: cursor, end: backingKb, owners: [], padOwners: [] });
+      }
+      return intervals;
+    }
+
+    function computeLayout() {
+      const cfg = getModeConfig();
+      const tracks = getGroupTracks(cfg);
+      const spans = buildActiveSpans(tracks, cfg);
+      const pads = buildPaddingSpans(tracks, cfg);
+      const intervals = computePhysicalIntervals(spans, pads, cfg.backingKb);
+      cachedLayout = { cfg, tracks, spans, pads, intervals };
+      return cachedLayout;
+    }
+
+    function getQuickJumps(cfg) {
+      if (state.mode === 'blnhc') {
+        return [
+          { label: 'b0..b1 · DSA+Sum 尾部', zoom: 16, centerKb: 556, alert: false },
+          { label: state.mtp ? 'b2..b3 · SWA-0 (含M0零Pad)' : 'b2..b3 · SWA-0 (24K尾空)', zoom: 10, centerKb: 2 * 576 + 520, alert: !state.mtp },
+          { label: 'b8 · Ring (单块)', zoom: 10, centerKb: 8 * 576 + 520, alert: false },
+        ];
+      }
+      if (state.mode === 'rocm') {
+        const layerSpan = MAIN_PAGE * cfg.numBlocks;
+        const jumps = [
+          { label: '层槽0 (首层连续池)', zoom: 8, centerKb: layerSpan * 0.5, alert: false },
+        ];
+        if (state.mtp) {
+          jumps.push({ label: '层槽17→18 (SWA空5层)', zoom: 8, centerKb: 18.5 * layerSpan, alert: true });
+        } else {
+          jumps.push({ label: '层槽22 (末层满载)', zoom: 8, centerKb: 22.5 * layerSpan, alert: false });
+        }
+        return jumps;
+      }
+      // ascend
+      const layerSpan = MAIN_PAGE * cfg.numBlocks;
+      const jumps = [
+        { label: '层槽0 (首层连续池)', zoom: 8, centerKb: layerSpan * 0.5, alert: false },
+      ];
+      if (state.mtp) {
+        jumps.push({ label: '层槽17→18 (SWA空5层 120K)', zoom: 8, centerKb: 18.5 * layerSpan, alert: true });
+      }
+      jumps.push({ label: '层槽22→23 (Summary分界)', zoom: 8, centerKb: cfg.mainRegionKb, alert: false });
+      return jumps;
+    }
+
+    function renderTabsAndToolbar() {
+      for (const [elId, m] of [['tab-ascend', 'ascend'], ['tab-blnhc', 'blnhc'], ['tab-rocm', 'rocm']]) {
+        document.getElementById(elId).classList.toggle('active', state.mode === m);
+      }
+      document.getElementById('mtp-toggle').checked = state.mtp;
+      document.getElementById('mtp-toggle-label').classList.toggle('active', state.mtp);
+
+      document.querySelectorAll('#zoom-controls [data-zoom]').forEach(btn => {
+        btn.classList.toggle('active', Number(btn.dataset.zoom) === state.zoom);
+      });
+      document.getElementById('zoom-readout').textContent = `${state.zoom}×`;
+
+      const { cfg } = cachedLayout;
+      const jumpsEl = document.getElementById('quick-jumps');
+      const jumps = getQuickJumps(cfg);
+      jumpsEl.innerHTML = `<span class="tool-label">快速聚焦</span>` + jumps.map((j, i) =>
+        `<button class="pill-btn ${j.alert ? 'alert' : ''}" data-jump="${i}">${j.label}</button>`
+      ).join('');
+      jumpsEl.querySelectorAll('[data-jump]').forEach(btn => {
+        const j = jumps[Number(btn.dataset.jump)];
+        btn.onclick = () => focusOnKb(j.centerKb, j.zoom);
+      });
+    }
+
+    function getRulerTicks(cfg) {
+      const layerSpan = MAIN_PAGE * cfg.numBlocks;
+      const sumSpan = SUM_PAGE * cfg.numBlocks;
+      const ticks = [];
+      if (state.mode === 'blnhc') {
+        const subStep = state.zoom >= 24 ? 48 : (state.zoom >= 12 ? 96 : (state.zoom >= 6 ? 192 : (state.zoom >= 3 ? 288 : 0)));
+        for (let b = 0; b < cfg.numBlocks; b++) {
+          const base = b * cfg.envelopeKb;
+          ticks.push({ kb: base, label: state.zoom >= 2 ? `b${b} (${base}K)` : `b${b}` });
+          if (subStep > 0) {
+            for (let off = subStep; off < 552; off += subStep) {
+              ticks.push({ kb: base + off, label: `+${off}K` });
+            }
+          }
+          if (state.zoom >= 6) {
+            ticks.push({ kb: base + 552, label: `+552K` });
+          }
+        }
+        ticks.push({ kb: cfg.backingKb, label: `${cfg.backingKb}K` });
+        return ticks;
+      }
+      if (state.mode === 'rocm') {
+        const step = state.zoom >= 6 ? 1 : (state.zoom >= 3 ? 2 : 6);
+        for (let r = 0; r < NUM_DSA; r += step) {
+          let label = `层槽${r}`;
+          if (state.zoom >= 8 && r === 0) label = `层槽0 · 0K (每组第0层共享 ${cfg.numBlocks} 块)`;
+          else if (state.zoom >= 4) label = `层槽${r} (${r * layerSpan}K)`;
+          ticks.push({ kb: r * layerSpan, label });
+        }
+        if (state.mtp && 18 % step !== 0) {
+          ticks.push({ kb: 18 * layerSpan, label: `层槽18(空层起)` });
+        }
+        ticks.push({ kb: cfg.backingKb, label: `${cfg.backingKb}K` });
+        return ticks;
+      }
+      // ascend
+      const mainStep = state.zoom >= 6 ? 1 : (state.zoom >= 3 ? 3 : 6);
+      for (let r = 0; r < NUM_DSA; r += mainStep) {
+        let label = `层槽${r}`;
+        if (state.zoom >= 8 && r === 0) label = `层槽0 · 0K (每组第0层共享 ${cfg.numBlocks} 块)`;
+        else if (state.zoom >= 4) label = `层槽${r} (${r * layerSpan}K)`;
+        ticks.push({ kb: r * layerSpan, label });
+      }
+      if (state.mtp && 18 % mainStep !== 0) {
+        ticks.push({ kb: 18 * layerSpan, label: `层槽18` });
+      }
+      ticks.push({ kb: cfg.mainRegionKb, label: `Summary区 (${cfg.mainRegionKb}K)` });
+      if (state.zoom >= 6) {
+        const sumStep = state.zoom >= 16 ? 1 : (state.zoom >= 10 ? 2 : 6);
+        for (let r = sumStep; r < NUM_DSA; r += sumStep) {
+          ticks.push({ kb: cfg.mainRegionKb + r * sumSpan, label: `Sum${r}` });
+        }
+      }
+      ticks.push({ kb: cfg.backingKb, label: `${cfg.backingKb}K` });
+      return ticks;
+    }
+
+    function renderMinimap() {
+      const wrap = document.getElementById('minimap-wrap');
+      const track = document.getElementById('minimap-track');
+      if (state.zoom <= 1) {
+        wrap.classList.add('hidden');
+        return;
+      }
+      wrap.classList.remove('hidden');
+      const { cfg, intervals } = cachedLayout;
+
+      let html = '';
+      for (const iv of intervals) {
+        const left = kbToPct(iv.start, cfg);
+        const width = kbToPct(iv.end, cfg) - left;
+        if (iv.padOwners.length > 0) {
+          const p = iv.padOwners[0];
+          const rowAttr = p.row !== undefined ? ` data-row="${p.row}"` : '';
+          html += `<div class="minimap-seg" data-block="${p.block}"${rowAttr} style="left:${left}%;width:${width}%;background:color-mix(in srgb, var(--error) 65%, transparent)"></div>`;
+        } else if (iv.owners.length > 0) {
+          const o = iv.owners[0];
+          const rowAttr = o.row !== undefined ? ` data-row="${o.row}"` : '';
+          html += `<div class="minimap-seg" data-block="${o.block}"${rowAttr} style="left:${left}%;width:${width}%;background:color-mix(in srgb, ${o.color} 60%, transparent)"></div>`;
+        }
+      }
+      if (state.mode === 'ascend') {
+        html += `<div class="sep-line" style="left:${ASCEND_MAIN_SPLIT_PCT}%"></div>`;
+      }
+      html += `<div id="minimap-brush" class="minimap-brush"></div>`;
+      track.innerHTML = html;
+      syncMinimapBrush();
+    }
+
+    function syncMinimapBrush() {
+      const brush = document.getElementById('minimap-brush');
+      const scroller = document.getElementById('diagram-scroll');
+      if (!brush || !scroller || scroller.scrollWidth <= 0) return;
+      const viewPct = (scroller.clientWidth / scroller.scrollWidth) * 100;
+      const leftPct = (scroller.scrollLeft / scroller.scrollWidth) * 100;
+      brush.style.width = `${Math.min(100, viewPct)}%`;
+      brush.style.left = `${Math.max(0, Math.min(100 - viewPct, leftPct))}%`;
+    }
+
+    function renderDiagram() {
+      const { cfg, tracks, pads, intervals } = computeLayout();
+      renderedInfos = [];
+
+      const totalPadKb = pads.reduce((acc, p) => acc + p.padKb, 0);
+      const padPct = ((totalPadKb / cfg.backingKb) * 100).toFixed(1);
+      const layerCountText = state.mtp ? '92+3 层 (23 DSA + 72 SWA)' : '92 层 (23 DSA + 69 SWA)';
+
+      document.getElementById('page-title').textContent =
+        `Step 5 真实规模 KV Cache 物理显存布局（${layerCountText} · ${cfg.groupCount} 组）`;
+
+      const subtitles = {
+        ascend_false: `TP4 · BF16 · bs=32 · 主页 24K / Sum 1K · num_blocks = 9 (非Ring每组2块) · envelope = 575 KiB · Backing = 5175 KiB (前 23 行 4968K + Sum 207K)`,
+        ascend_true:  `TP4 · BF16 · bs=32 · 开启 MTP 后 72 层 SWA 拆为 4×18 层（Row 18..22 留空 5 层 = 120K + Sum 23K = 143K/块 Padding）· num_blocks = 11 · Backing = 6325 KiB`,
+        blnhc_false:  `TP4 · BF16 · bs=32 · 6K 对齐 · num_blocks = 9 (非Ring每组2块) · bytes_per_block = 576 KiB · SWA 与 Ring 尾部留空 24K · Backing = 5184 KiB`,
+        blnhc_true:   `TP4 · BF16 · bs=32 · 开启 MTP 后 3 个 SWA 组直接吸收 M0/M1/M2 变 3×24 层 = 576K（SWA 零 Padding！）· num_blocks = 9 · Backing 仍为 5184 KiB`,
+        rocm_false:   `TP4 · BF16 · bs=32 · Summary 放大 24× (bs=768 → 24K) 独立成 G1 · 6 组等页 23×24K = 552K 全满载 0 Padding · num_blocks = 11 · Backing = 6072 KiB`,
+        rocm_true:    `TP4 · BF16 · bs=32 · 开启 MTP 后 72 层 SWA 按 group_size=23 拆成 4×18 层（Row 18..22 空 5 层 = 120K/块 Padding）· 7 组 · num_blocks = 13 · Backing = 7176 KiB`,
+      };
+      document.getElementById('page-subtitle').textContent = subtitles[`${state.mode}_${state.mtp}`];
+
+      const allocs = {
+        ascend_false: '示例分配 (9 块)：b0..b1→DSA+Sum · b2..b3→SWA-0 · b4..b5→SWA-1 · b6..b7→SWA-2 · b8→Ring(1块)',
+        ascend_true:  '示例分配 (11 块)：b0..b1→DSA+Sum · b2..b9→SWA-0..3 (每组2块·18层) · b10→Ring(1块)',
+        blnhc_false:  '示例分配 (9 块)：b0..b1→DSA+Sum · b2..b3→SWA-0 · b4..b5→SWA-1 · b6..b7→SWA-2 · b8→Ring(1块)',
+        blnhc_true:   '示例分配 (9 块)：b0..b1→DSA+Sum · b2..b7→SWA-0..2(+M0..M2) · b8→Ring(1块)',
+        rocm_false:   '示例分配 (11 块)：b0..b1→DSA · b2..b3→Sum(bs=768) · b4..b9→SWA-0..2 · b10→Ring(1块)',
+        rocm_true:    '示例分配 (13 块)：b0..b1→DSA · b2..b3→Sum(bs=768) · b4..b11→SWA-0..3 (每组2块·18层) · b12→Ring(1块)',
+      };
+      document.getElementById('legend-alloc').textContent = allocs[`${state.mode}_${state.mtp}`];
+
+      const legendList = [
+        ['var(--chart-1)', 'DSA(24K)'],
+        ['var(--chart-6)', state.mode === 'rocm' ? 'Sum(24K·bs=768)' : 'Sum(1K)'],
+        ['var(--chart-2)', 'SWA-0'],
+        ['var(--chart-4)', 'SWA-1'],
+        ['var(--chart-5)', 'SWA-2'],
+      ];
+      if (cfg.swaGroups === 4) {
+        legendList.push(['var(--chart-7)', 'SWA-3']);
+      }
+      legendList.push(['var(--chart-3)', 'Ring(24K)']);
+      document.getElementById('legend-items').innerHTML = legendList
+        .map(([c, lbl]) => `<span class="legend-item"><span class="swatch" style="background:${c}"></span>${lbl}</span>`)
+        .join('')
+        + `<span class="legend-item"><span class="swatch swatch-pad"></span>Padding (闲置)</span>`;
+
+      const badge = document.getElementById('status-badge');
+      const padSummary = totalPadKb === 0 ? '0 Padding' : `Padding ${totalPadKb}K (${padPct}%)`;
+      badge.className = Number(padPct) >= 10 ? 'status-badge warn' : 'status-badge';
+      badge.textContent = `✓ ${cfg.groupCount} 组共享 · ${padSummary} · Backing = ${cfg.backingKb} KiB`;
+
+      renderTabsAndToolbar();
+
+      // Measure scroll viewport width to decide label thresholds accurately
+      const scroller = document.getElementById('diagram-scroll');
+      const viewportW = Math.max(600, scroller.clientWidth || 880);
+      const innerPx = viewportW * state.zoom;
+      const pctToPx = (wPct) => (wPct / 100) * innerPx;
+
+      // Left fixed labels column
+      const labelsEl = document.getElementById('diagram-labels');
+      let labelsHtml = `
+        <div class="row-label h-ruler mono">字节偏移 (Offset)</div>
+        <div class="row-label h-phys">
+          <div class="row-label-title strong">物理显存 Backing</div>
+          <div class="row-label-sub mono">1D int8 · ${cfg.backingKb}K</div>
+        </div>
+        <div class="row-label h-div"></div>
+      `;
+      for (const t of tracks) {
+        const blkCnt = cfg.owners.filter(o => o === t.groupId).length;
+        const groupPadTotal = pads.filter(p => p.groupId === t.groupId).reduce((acc, p) => acc + p.padKb, 0);
+        const perBlkPad = blkCnt > 0 ? Math.round(groupPadTotal / blkCnt) : 0;
+        const padTag = perBlkPad > 0
+          ? ` · <span class="pad-tag">pad ${perBlkPad}K/块</span>`
+          : ` · 0 pad`;
+        labelsHtml += `
+          <div class="row-label h-group">
+            <div class="row-label-title">${t.title}</div>
+            <div class="row-label-sub mono">${t.layers.length}层·${blkCnt}块${padTag}</div>
+          </div>
+        `;
+      }
+      labelsEl.innerHTML = labelsHtml;
+
+      // Structural gridlines (row boundaries for LBNHC, block boundaries for BLNHC)
+      const layerSpan = MAIN_PAGE * cfg.numBlocks;
+      let gridLinesHtml = '';
+      if (state.mode === 'blnhc') {
+        for (let b = 1; b < cfg.numBlocks; b++) {
+          gridLinesHtml += `<div class="grid-line strong" style="left:${kbToPct(b * cfg.envelopeKb, cfg)}%"></div>`;
+        }
+      } else {
+        const lineCls = state.zoom >= 4 ? 'grid-line strong' : 'grid-line';
+        for (let r = 1; r < NUM_DSA; r++) {
+          gridLinesHtml += `<div class="${lineCls}" style="left:${kbToPct(r * layerSpan, cfg)}%"></div>`;
+        }
+      }
+      const sepLine = state.mode === 'ascend'
+        ? `<div class="sep-line" style="left:${ASCEND_MAIN_SPLIT_PCT}%" title="Row 22 → Row 23：虚线右侧为 1 KiB Summary 放大区"></div>`
+        : '';
+      const mtpPadBoundary = (state.mtp && state.mode !== 'blnhc')
+        ? `<div class="pad-boundary-line" style="left:${kbToPct(18 * layerSpan, cfg)}%" title="层槽 18 起点：4 组 SWA 止步层槽 17，层槽 18..22 共 5 层 (120K) 为 Padding"></div>`
+        : '';
+
+      // Ruler
+      const ticks = getRulerTicks(cfg);
+      const ticksHtml = ticks.map(tk => {
+        const left = kbToPct(tk.kb, cfg);
+        const align = tk.kb === cfg.backingKb ? 'translateX(-100%)' : (tk.kb === 0 ? 'translateX(0)' : 'translateX(-50%)');
+        return `<span class="ruler-tick" style="left:${left}%;transform:${align}">${tk.label}</span>`;
+      }).join('');
+
+      // Helper to render crisp cell content showing BOTH layer short name & block id when space allows
+      const formatCellContent = (shortName, blockId, px, isActive) => {
+        if (px >= 48) return { stacked: false, html: `${shortName}·b${blockId}` };
+        if (px >= 20) return { stacked: true, html: `<span class="cell-top">${shortName}</span><span class="cell-bot">b${blockId}</span>` };
+        if (px >= 13 && isActive) return { stacked: false, html: `b${blockId}` };
+        return { stacked: false, html: '' };
+      };
+
+      // Physical Backing bar
+      let physSegs = '';
+      for (const iv of intervals) {
+        const left = kbToPct(iv.start, cfg);
+        const width = kbToPct(iv.end, cfg) - left;
+        const px = pctToPx(width);
+        const bordered = px >= 7 ? ' bordered' : '';
+        if (iv.padOwners.length > 0) {
+          const p = iv.padOwners[0];
+          const idx = renderedInfos.push({ type: 'pad', pad: p }) - 1;
+          let text = '';
+          let stacked = false;
+          if (px >= 42) text = `pad·b${p.block}`;
+          else if (px >= 20) { stacked = true; text = `<span class="cell-top">pad</span><span class="cell-bot">b${p.block}</span>`; }
+          else if (px >= 14) text = `p${p.block}`;
+          const minW = px < 2 ? 'min-width:2px;' : '';
+          const rowAttr = p.row !== undefined ? ` data-row="${p.row}"` : '';
+          physSegs += `<div class="seg-cell mono pad-cell${bordered}${stacked ? ' stacked' : ''}" style="left:${left}%;width:${width}%;${minW}" data-idx="${idx}" data-block="${p.block}" data-group="phys"${rowAttr}>${text}</div>`;
+        } else if (iv.owners.length > 0) {
+          const s = iv.owners[0];
+          const idx = renderedInfos.push({ type: 'phys', iv }) - 1;
+          const cell = formatCellContent(s.short, s.block, px, true);
+          const mtpCls = s.isMtp ? ' mtp-accent' : '';
+          const bg = `background:color-mix(in srgb, ${s.color} 30%, var(--card));border-bottom:2px solid ${s.color};`;
+          const rowAttr = s.row !== undefined ? ` data-row="${s.row}"` : '';
+          physSegs += `<div class="seg-cell mono${bordered}${mtpCls}${cell.stacked ? ' stacked' : ''}" style="left:${left}%;width:${width}%;${bg}" data-idx="${idx}" data-block="${s.block}" data-active="1" data-group="phys"${rowAttr}>${cell.html}</div>`;
+        }
+      }
+
+      // Divider caption
+      let divRightHint = '';
+      if (state.mode === 'ascend') {
+        divRightHint = state.mtp
+          ? '<span style="color:var(--error)">红虚线起 (Row 18..22)：SWA 每组空 5 层 (120K Pad)</span> · <span style="color:var(--warning)">黄虚线右侧：1K Summary 放大区 (23K)</span>'
+          : '<span style="color:var(--warning)">黄虚线右侧：1 KiB Summary 放大区 (实际占 4.0%，SWA 不可越界)</span>';
+      } else if (state.mode === 'rocm' && state.mtp) {
+        divRightHint = '<span style="color:var(--error)">红虚线起 (Row 18..22)：4 组 SWA 各空 5 层 (120K/块 Padding)</span>';
+      } else if (state.mode === 'blnhc') {
+        divRightHint = state.mtp
+          ? '<span style="color:var(--success)">每块 576K 严格按字节线性绘制 · 3 层 MTP (黄顶标) 精准填满 SWA 尾部 24K！</span>'
+          : '<span>每块 576K 严格按字节线性绘制 · 放大 8×~32× 可逐层查看 24K 主层与 1K Summary</span>';
+      }
+
+      // Group rows
+      let groupsHtml = '';
+      for (const t of tracks) {
+        let cellsHtml = '';
+        // Subtle red wash behind unused row zones in LBNHC so missing layers pop immediately
+        if (state.mode !== 'blnhc' && t.layers.length < NUM_DSA) {
+          const emptyLeft = kbToPct(t.layers.length * layerSpan, cfg);
+          const emptyRight = kbToPct(NUM_DSA * layerSpan, cfg);
+          cellsHtml += `<div class="empty-zone-bg" style="left:${emptyLeft}%;width:${emptyRight - emptyLeft}%"></div>`;
+        }
+        if (state.mode === 'ascend' && t.groupId !== 'dsa') {
+          cellsHtml += `<div class="empty-zone-bg" style="left:${ASCEND_MAIN_SPLIT_PCT}%;width:${100 - ASCEND_MAIN_SPLIT_PCT}%"></div>`;
+        }
+
+        for (const l of t.layers) {
+          for (let b = 0; b < cfg.numBlocks; b++) {
+            const active = cfg.owners[b] === t.groupId;
+            // At 1x zoom in LBNHC, skip rendering invisible inactive ghost borders to keep DOM snappy & crisp,
+            // while still rendering all cells when zoomed >= 3x or in BLNHC
+            const start = state.mode === 'blnhc'
+              ? b * cfg.envelopeKb + l.intraOff
+              : l.offset + b * l.page;
+            const end = start + l.page;
+            const left = kbToPct(start, cfg);
+            const width = kbToPct(end, cfg) - left;
+            const px = pctToPx(width);
+
+            if (!active && px < 5) continue;
+
+            const info = {
+              type: 'logical',
+              group: t.title,
+              groupId: t.groupId,
+              layer: l.name,
+              short: l.short,
+              row: l.row,
+              block: b,
+              start,
+              end,
+              page: l.page,
+              active,
+              layerStride: state.mode === 'blnhc' ? l.page : l.page * cfg.numBlocks,
+              blockStride: state.mode === 'blnhc' ? cfg.envelopeKb : l.page,
+              kind: l.kind,
+              color: l.color,
+              isMtp: !!l.isMtp,
+            };
+            const idx = renderedInfos.push(info) - 1;
+            const bg = active ? `color-mix(in srgb, ${l.color} 34%, var(--card))` : 'transparent';
+            const opacity = active ? '1' : '0.32';
+            const bordered = px >= 7 ? ' bordered' : '';
+            const mtpCls = (active && l.isMtp) ? ' mtp-accent' : '';
+            const bottomBar = active ? `box-shadow:inset 0 -2px 0 ${l.color};` : '';
+            const cell = formatCellContent(l.short, b, px, active);
+            const rowAttr = l.row !== undefined ? ` data-row="${l.row}"` : '';
+
+            cellsHtml += `<div class="seg-cell mono${bordered}${mtpCls}${cell.stacked ? ' stacked' : ''}" style="left:${left}%;width:${width}%;background:${bg};opacity:${opacity};${bottomBar}" data-idx="${idx}" data-block="${b}" data-active="${active ? '1' : '0'}" data-group="${t.groupId}"${rowAttr}>${cell.html}</div>`;
+          }
+        }
+
+        for (const p of pads) {
+          if (p.groupId !== t.groupId) continue;
+          const left = kbToPct(p.start, cfg);
+          const width = kbToPct(p.end, cfg) - left;
+          const px = pctToPx(width);
+          const idx = renderedInfos.push({ type: 'pad', pad: p }) - 1;
+          const bordered = px >= 7 ? ' bordered' : '';
+          let label = '';
+          let stacked = false;
+          if (px >= 42) label = p.shortLabel;
+          else if (px >= 20) { stacked = true; label = `<span class="cell-top">pad</span><span class="cell-bot">b${p.block}</span>`; }
+          else if (px >= 14) label = 'p';
+          const minW = px < 2 ? 'min-width:2px;' : '';
+          const rowAttr = p.row !== undefined ? ` data-row="${p.row}"` : '';
+          cellsHtml += `<div class="seg-cell mono pad-cell${bordered}${stacked ? ' stacked' : ''}" style="left:${left}%;width:${width}%;${minW}" data-idx="${idx}" data-block="${p.block}" data-group="${t.groupId}"${rowAttr}>${label}</div>`;
+        }
+
+        groupsHtml += `<div class="bar-group">${cellsHtml}${gridLinesHtml}${mtpPadBoundary}${sepLine}</div>`;
+      }
+
+      const inner = document.getElementById('diagram-inner');
+      inner.style.width = `${state.zoom * 100}%`;
+      inner.innerHTML = `
+        <div class="ruler-canvas mono">${ticksHtml}</div>
+        <div class="bar-phys">${physSegs}${gridLinesHtml}${mtpPadBoundary}${sepLine}</div>
+        <div class="divider-caption">
+          <span>↓ ${cfg.groupCount} 个逻辑 Group 视图（实色=当前活跃 Block，红斜纹=该 Block 占用的 Padding 闲置字节）</span>
+          <span>${divRightHint}</span>
+        </div>
+        ${groupsHtml}
+      `;
+
+      inner.classList.remove('block-focus-mode');
+      document.getElementById('minimap-track').classList.remove('block-focus-mode');
+      activeHighlightBlock = null;
+      renderMinimap();
+      renderInspector();
+    }
+
+    function highlightBlockPads(blockId) {
+      if (activeHighlightBlock === blockId) return;
+      const inner = document.getElementById('diagram-inner');
+      const minimap = document.getElementById('minimap-track');
+
+      if (activeHighlightBlock !== null) {
+        document.querySelectorAll(`#diagram-inner .pad-cell[data-block="${activeHighlightBlock}"]`)
+          .forEach(el => el.classList.remove('block-pad-focus'));
+        document.querySelectorAll(`#diagram-inner .seg-cell.block-cell-focus[data-block="${activeHighlightBlock}"]`)
+          .forEach(el => el.classList.remove('block-cell-focus'));
+        document.querySelectorAll(`#minimap-track .minimap-seg.block-mini-focus[data-block="${activeHighlightBlock}"]`)
+          .forEach(el => el.classList.remove('block-mini-focus'));
+      }
+
+      activeHighlightBlock = blockId;
+      const isLbnhc = state.mode !== 'blnhc';
+      const hasFocus = blockId !== null && blockId !== undefined;
+
+      inner.classList.toggle('block-focus-mode', isLbnhc && hasFocus);
+      minimap.classList.toggle('block-focus-mode', isLbnhc && hasFocus);
+
+      if (hasFocus) {
+        document.querySelectorAll(`#diagram-inner .pad-cell[data-block="${blockId}"]`)
+          .forEach(el => el.classList.add('block-pad-focus'));
+        if (isLbnhc) {
+          document.querySelectorAll(`#diagram-inner .seg-cell[data-block="${blockId}"][data-active="1"]`)
+            .forEach(el => el.classList.add('block-cell-focus'));
+          document.querySelectorAll(`#minimap-track .minimap-seg[data-block="${blockId}"]`)
+            .forEach(el => el.classList.add('block-mini-focus'));
+        }
+      }
+    }
+
+    function getBlockBreakdown(blockId) {
+      const { cfg, tracks, pads } = cachedLayout;
+      const ownerGroupId = cfg.owners[blockId];
+      const track = tracks.find(t => t.groupId === ownerGroupId);
+      const blkPads = pads.filter(p => p.block === blockId);
+      const segs = [];
+
+      // Active data segments inside this block
+      const kvLayers = track.layers.filter(l => l.kind === 'kv' && !l.isMtp);
+      const mtpLayers = track.layers.filter(l => l.isMtp);
+      const sumLayers = track.layers.filter(l => l.kind === 'sum');
+      const ringLayers = track.layers.filter(l => l.kind === 'ring');
+
+      if (kvLayers.length > 0) {
+        const kb = kvLayers.reduce((s, l) => s + l.page, 0);
+        const tag = ownerGroupId === 'dsa' ? 'DSA' : 'SWA';
+        segs.push({ kb, color: kvLayers[0].color, label: `${tag} ${kvLayers.length}×${kvLayers[0].page}K (${kb}K)`, pad: false });
+      }
+      if (mtpLayers.length > 0) {
+        const kb = mtpLayers.reduce((s, l) => s + l.page, 0);
+        const names = mtpLayers.map(l => l.short).join('/');
+        segs.push({ kb, color: 'var(--warning)', label: `MTP ${names} (${kb}K)`, pad: false });
+      }
+      if (sumLayers.length > 0) {
+        const kb = sumLayers.reduce((s, l) => s + l.page, 0);
+        const lbl = sumLayers[0].page === MAIN_PAGE
+          ? `Sum ${sumLayers.length}×24K (${kb}K)`
+          : `Sum ${kb}K`;
+        segs.push({ kb, color: 'var(--chart-6)', label: lbl, pad: false });
+      }
+      if (ringLayers.length > 0) {
+        const kb = ringLayers.reduce((s, l) => s + l.page, 0);
+        segs.push({ kb, color: 'var(--chart-3)', label: `Ring ${ringLayers.length}×24K (${kb}K)`, pad: false });
+      }
+
+      // Padding segments inside this block
+      const layerPads = blkPads.filter(p => p.padKind === 'layer_pad');
+      const sumPads = blkPads.filter(p => p.padKind === 'sum_pad');
+      const tailPads = blkPads.filter(p => p.padKind === 'tail_pad');
+      const alignPads = blkPads.filter(p => p.padKind === 'align_pad');
+
+      if (layerPads.length > 0) {
+        const kb = layerPads.reduce((s, p) => s + p.padKb, 0);
+        const minR = Math.min(...layerPads.map(p => p.row));
+        const maxR = Math.max(...layerPads.map(p => p.row));
+        segs.push({ kb, pad: true, label: `空${layerPads.length}层 ${kb}K`, title: `Row ${minR}..${maxR} 空层 Padding (${kb} KiB)` });
+      }
+      if (sumPads.length > 0) {
+        const kb = sumPads.reduce((s, p) => s + p.padKb, 0);
+        segs.push({ kb, pad: true, label: `Sum区 ${kb}K`, title: `Row 23..45 Summary 独占区闲置 (${kb} KiB)` });
+      }
+      if (tailPads.length > 0) {
+        const kb = tailPads.reduce((s, p) => s + p.padKb, 0);
+        segs.push({ kb, pad: true, label: `尾空 ${kb}K`, title: `块尾预留区 Padding (${kb} KiB)` });
+      }
+      if (alignPads.length > 0) {
+        const kb = alignPads.reduce((s, p) => s + p.padKb, 0);
+        segs.push({ kb, pad: true, label: `${kb}K`, title: `6K 对齐 Padding (${kb} KiB)` });
+      }
+
+      const usedKb = segs.filter(s => !s.pad).reduce((acc, s) => acc + s.kb, 0);
+      const padKb = segs.filter(s => s.pad).reduce((acc, s) => acc + s.kb, 0);
+      return {
+        blockId,
+        ownerGroupId,
+        groupTitle: track.title,
+        envelopeKb: cfg.envelopeKb,
+        usedKb,
+        padKb,
+        padPct: ((padKb / cfg.envelopeKb) * 100).toFixed(1),
+        segs,
+        padSlices: blkPads.length,
+      };
+    }
+
+    function renderBlockPadBox(blockId, hoveredGroupId) {
+      const bd = getBlockBreakdown(blockId);
+      const ownerNote = (hoveredGroupId && hoveredGroupId !== bd.ownerGroupId)
+        ? `实际归属 ${bd.groupTitle}`
+        : `归属 ${bd.groupTitle}`;
+      const statCls = bd.padKb > 0 ? 'block-pad-stat mono warn' : 'block-pad-stat mono ok';
+      const statText = bd.padKb === 0
+        ? `0 Padding (100% 满载)`
+        : `Padding ${bd.padKb}K / ${bd.envelopeKb}K (${bd.padPct}%)`;
+
+      const segsHtml = bd.segs.map(s => {
+        const flexW = s.pad ? Math.max(s.kb, s.kb === 1 ? 26 : 54) : Math.max(s.kb, 48);
+        if (s.pad) {
+          return `<div class="kv-cell pad-cell" style="flex:${flexW};box-shadow:none" title="${s.title || s.label}">${s.label}</div>`;
+        }
+        return `<div class="kv-cell" style="flex:${flexW};background:color-mix(in srgb, ${s.color} 26%, var(--card));border-bottom:2px solid ${s.color}" title="${s.label}">${s.label}</div>`;
+      }).join('');
+
+      return `
+        <div class="block-pad-box">
+          <div class="block-pad-head">
+            <span class="mono"><strong>Block b${blockId} 内部组成</strong> (${ownerNote})</span>
+            <span class="${statCls}">${statText}</span>
+          </div>
+          <div class="kv-strip mono">${segsHtml}</div>
+        </div>
+      `;
+    }
+
+    function renderInspector() {
+      const left = document.getElementById('inspector-left');
+      const right = document.getElementById('inspector-right');
+      const info = state.pinnedInfo || state.hoverInfo;
+      const isPinned = !!state.pinnedInfo;
+      const pinTag = isPinned
+        ? `<span class="pin-badge" id="unpin-btn" title="点击或按 Esc 取消锁定">已锁定 ×</span>`
+        : '';
+
+      const { cfg } = cachedLayout;
+      let hoveredBlockId = null;
+      let hoveredGroupId = null;
+
+      if (!info) {
+        const defaultHints = {
+          ascend_false: 'LBNHC (Ascend) · 92 层：G0 占满层槽 0..22 (DSA 552K) + Summary 区 (23K) = 575K；3 个 SWA 组与 Ring 仅用前 23 个层槽，尾部 23K Summary 区闲置 (4.0%)。',
+          ascend_true:  'LBNHC (Ascend) + MTP · 92+3 层：72 层 SWA 被迫按 group_size=23 拆成 4 组 × 18 层（不可越界撞入 Summary 区）——悬停任意 SWA 块即可看到其内部 120K 空层 + 23K Sum 区 Padding！',
+          blnhc_false:  'BLNHC (vllm) · 92 层：每块 576 KiB（575K 按 6K 对齐）。G0 仅 1K 对齐 Pad；G1~G3 (SWA) 与 G4 (Ring) 各用 552K、尾部留空 24K (4.2%)。',
+          blnhc_true:   'BLNHC (vllm) + MTP · 92+3 层：块间隔离无行冲突！3 个 SWA 组各吸收 1 层 MTP (M0/M1/M2) 变为 24×24K = 576K，刚好把原来的 24K 尾空填成 0 Padding，9 块总 Backing 依然是 5184 KiB！',
+          rocm_false:   'LBNHC (ROCm) · 92 层：Summary 将 block_size 放大 24× (32→768) 凑齐 24K 主页并独立成 G1，6 组均 23×24K = 552K，全图 0 Padding。',
+          rocm_true:    'LBNHC (ROCm) + MTP · 92+3 层：Summary 独立成 G1 (0 Pad)，但 72 层 SWA 仍受上游等页分组 group_size=23 限制拆成 4 组 × 18 层，悬停任意 SWA 块可查看层槽 18..22 空 5 层 (120K/块, 21.7%)。',
+        };
+        left.innerHTML = `
+          <div class="inspector-title">悬停任意 Block 查看精确映射与块内 Padding · 点击可锁定</div>
+          <div class="inspector-muted">${defaultHints[`${state.mode}_${state.mtp}`]}</div>
+        `;
+      } else if (info.type === 'pad') {
+        const p = info.pad;
+        hoveredBlockId = p.block;
+        hoveredGroupId = p.groupId;
+        left.innerHTML = `
+          <div class="inspector-head">
+            <span class="inspector-title" style="color:var(--error)">Padding · ${p.group} · block b${p.block} ${pinTag}</span>
+            <span class="mono inspector-muted">[${p.start}K, ${p.end}K) · 本格 ${p.padKb} KiB</span>
+          </div>
+          <div class="inspector-muted">${p.reason}</div>
+          ${renderBlockPadBox(hoveredBlockId, hoveredGroupId)}
+        `;
+      } else if (info.type === 'phys') {
+        const o = info.iv.owners[0];
+        hoveredBlockId = o.block;
+        hoveredGroupId = o.groupId;
+        left.innerHTML = `
+          <div class="inspector-head">
+            <span class="inspector-title">${o.layer} · block b${o.block} ${pinTag}</span>
+            <span class="mono inspector-muted">[${o.start}K, ${o.end}K) · ${o.page} KiB</span>
+          </div>
+          <div class="mono inspector-muted">
+            layer_stride=${o.layerStride}K · block_stride=${o.blockStride}K · 归属 ${ownerMeta(o.groupId).label}
+          </div>
+          ${renderBlockPadBox(hoveredBlockId, hoveredGroupId)}
+        `;
+      } else {
+        hoveredBlockId = info.block;
+        hoveredGroupId = info.groupId;
+        left.innerHTML = `
+          <div class="inspector-head">
+            <span class="inspector-title">${info.layer} · b${info.block} ${info.active ? '(活跃)' : '(未分配给本组)'} ${pinTag}</span>
+            <span class="mono inspector-muted">[${info.start}K, ${info.end}K)</span>
+          </div>
+          <div class="mono inspector-muted">
+            page=${info.page}K · layer_stride=${info.layerStride}K · block_stride=${info.blockStride}K
+          </div>
+          ${renderBlockPadBox(hoveredBlockId, hoveredGroupId)}
+        `;
+      }
+
+      highlightBlockPads(hoveredBlockId);
+
+      if (isPinned) {
+        const unpin = document.getElementById('unpin-btn');
+        if (unpin) unpin.onclick = () => { state.pinnedInfo = null; state.pinnedIdx = null; clearPinnedStyle(); renderInspector(); };
+      }
+
+      const showSum = info && ((info.type === 'phys' && info.iv.owners[0]?.kind === 'sum') || info.kind === 'sum');
+      const showRing = info && ((info.type === 'phys' && info.iv.owners[0]?.kind === 'ring') || info.kind === 'ring');
+
+      if (info && info.type === 'pad') {
+        const p = info.pad;
+        const bd = getBlockBreakdown(p.block);
+        const padList = bd.segs.filter(s => s.pad).map(s => `${s.title || s.label}`).join('；');
+        right.innerHTML = `
+          <div class="inspector-title">Block b${p.block} 的 Padding 分布（共 ${bd.padSlices} 处切片）</div>
+          <div class="inspector-muted">${padList}</div>
+          <div class="inspector-muted">上方主图中已用红框标出 b${p.block} 对应的全部 Padding 位置；因为 b${p.block} 已由 ${p.group} 独占，这些字节无法转借给其他 Group。</div>
+        `;
+      } else if (showSum && state.mode === 'rocm') {
+        right.innerHTML = `
+          <div class="inspector-title">单页内部 · Sparse Summary (24 KiB · bs=768)</div>
+          <div class="kv-strip mono">
+            <div class="kv-half" style="background:color-mix(in srgb, var(--chart-6) 28%, var(--card))">96 regions × 256B FP8 (24× 放大对齐主页)</div>
+          </div>
+          <div class="inspector-muted">独立 Group (G1) 与 Block Table · 前缀缓存粒度粗化 24× (block_stride = 24 KiB)</div>
+        `;
+      } else if (showSum) {
+        right.innerHTML = `
+          <div class="inspector-title">单页内部 · Sparse Summary (1 KiB · bs=32)</div>
+          <div class="kv-strip mono">
+            <div class="kv-half" style="background:color-mix(in srgb, var(--chart-6) 28%, var(--card))">4 regions × 256B FP8 mean (每 8 tok)</div>
+          </div>
+          <div class="inspector-muted">单 Tensor 视图 · 与父层 DSA 共享同一套 block_id</div>
+        `;
+      } else if (showRing) {
+        right.innerHTML = `
+          <div class="inspector-title">单页内部 · CSA Tail Ring (24 KiB)</div>
+          <div class="kv-strip mono">
+            <div class="kv-half" style="background:color-mix(in srgb, var(--chart-3) 28%, var(--card))">CircularBuffer (24 rows × 1 KiB · 对齐主页)</div>
+          </div>
+          <div class="inspector-muted">每请求仅占 1 block · 不参与 Prefix Cache</div>
+        `;
+      } else if (state.mode === 'blnhc' || state.mode === 'rocm') {
+        const isRocm = state.mode === 'rocm';
+        right.innerHTML = `
+          <div class="inspector-title">主层单页内部 (24 KiB · bs=32 · ${isRocm ? 'ROCm' : 'BLNHC'} 交错 K|V)</div>
+          <div class="kv-strip mono">
+            <div class="kv-cell" style="background:color-mix(in srgb, var(--chart-1) 26%, var(--card))">t0·K</div>
+            <div class="kv-cell" style="background:color-mix(in srgb, var(--chart-2) 26%, var(--card))">t0·V</div>
+            <div class="kv-cell kv-tok-gap" style="background:color-mix(in srgb, var(--chart-1) 26%, var(--card))">t1·K</div>
+            <div class="kv-cell" style="background:color-mix(in srgb, var(--chart-2) 26%, var(--card))">t1·V</div>
+            <div class="kv-cell kv-ellipsis">…</div>
+            <div class="kv-cell" style="background:color-mix(in srgb, var(--chart-1) 26%, var(--card))">t31·K</div>
+            <div class="kv-cell" style="background:color-mix(in srgb, var(--chart-2) 26%, var(--card))">t31·V</div>
+          </div>
+          <div class="inspector-muted">${isRocm
+            ? 'TP4 1 KV head · head_dim=192 · BF16 · block_stride = 24 KiB'
+            : `页内物理序 [N, H, 2D] · TP4 BF16 · block_stride = ${cfg.envelopeKb} KiB`}</div>
+        `;
+      } else {
+        right.innerHTML = `
+          <div class="inspector-title">主层单页内部 (24 KiB · bs=32 · 页内打包 K|V)</div>
+          <div class="kv-strip mono">
+            <div class="kv-half" style="background:color-mix(in srgb, var(--chart-1) 26%, var(--card))">K_block (12 KiB)</div>
+            <div class="kv-half" style="background:color-mix(in srgb, var(--chart-2) 26%, var(--card))">V_block (12 KiB)</div>
+          </div>
+          <div class="inspector-muted">TP4 1 KV head · head_dim=192 · BF16 · stride(1)=24 KiB (严禁整层拆 K/V)</div>
+        `;
+      }
+    }
+
+    function clearPinnedStyle() {
+      document.querySelectorAll('#diagram-inner .seg-cell.pinned').forEach(el => el.classList.remove('pinned'));
+    }
+
+    function setZoom(newZoom, anchorRatio = 0.5) {
+      const clamped = Math.max(1, Math.min(32, Math.round(newZoom * 10) / 10));
+      const scroller = document.getElementById('diagram-scroll');
+      const oldScrollWidth = scroller.scrollWidth || scroller.clientWidth;
+      const anchorContentX = scroller.scrollLeft + scroller.clientWidth * anchorRatio;
+      const contentFrac = oldScrollWidth > 0 ? anchorContentX / oldScrollWidth : 0;
+
+      state.zoom = clamped;
+      renderDiagram();
+
+      const newScrollWidth = scroller.scrollWidth || scroller.clientWidth;
+      scroller.scrollLeft = Math.max(0, contentFrac * newScrollWidth - scroller.clientWidth * anchorRatio);
+      syncMinimapBrush();
+    }
+
+    function focusOnKb(kb, targetZoom) {
+      state.zoom = targetZoom;
+      renderDiagram();
+      const scroller = document.getElementById('diagram-scroll');
+      const pct = kbToPct(kb, cachedLayout.cfg) / 100;
+      const targetX = pct * scroller.scrollWidth - scroller.clientWidth * 0.45;
+      scroller.scrollLeft = Math.max(0, Math.min(scroller.scrollWidth - scroller.clientWidth, targetX));
+      syncMinimapBrush();
+    }
+
+    // Event delegation for hover & click-to-pin on diagram cells
+    const diagramInner = document.getElementById('diagram-inner');
+    diagramInner.addEventListener('mouseover', (e) => {
+      const cell = e.target.closest('.seg-cell[data-idx]');
+      if (!cell) return;
+      const idx = Number(cell.dataset.idx);
+      state.hoverInfo = renderedInfos[idx] || null;
+      if (!state.pinnedInfo) renderInspector();
+    });
+    diagramInner.addEventListener('mouseleave', () => {
+      state.hoverInfo = null;
+      if (!state.pinnedInfo) renderInspector();
+    });
+    diagramInner.addEventListener('click', (e) => {
+      if (wasDragging) return;
+      const cell = e.target.closest('.seg-cell[data-idx]');
+      if (!cell) {
+        state.pinnedInfo = null;
+        state.pinnedIdx = null;
+        clearPinnedStyle();
+        renderInspector();
+        return;
+      }
+      const idx = Number(cell.dataset.idx);
+      if (state.pinnedIdx === idx) {
+        state.pinnedInfo = null;
+        state.pinnedIdx = null;
+        clearPinnedStyle();
+      } else {
+        state.pinnedInfo = renderedInfos[idx] || null;
+        state.pinnedIdx = idx;
+        clearPinnedStyle();
+        cell.classList.add('pinned');
+      }
+      renderInspector();
+    });
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && state.pinnedInfo) {
+        state.pinnedInfo = null;
+        state.pinnedIdx = null;
+        clearPinnedStyle();
+        renderInspector();
+      }
+    });
+
+    // Horizontal drag-to-pan & wheel zoom on diagram viewport
+    const scroller = document.getElementById('diagram-scroll');
+    let isDragging = false;
+    let wasDragging = false;
+    let dragStartX = 0;
+    let dragStartScroll = 0;
+
+    scroller.addEventListener('mousedown', (e) => {
+      if (state.zoom <= 1 || e.button !== 0) return;
+      isDragging = true;
+      wasDragging = false;
+      dragStartX = e.clientX;
+      dragStartScroll = scroller.scrollLeft;
+      scroller.classList.add('dragging');
+    });
+    window.addEventListener('mousemove', (e) => {
+      if (!isDragging) return;
+      const dx = e.clientX - dragStartX;
+      if (Math.abs(dx) > 3) wasDragging = true;
+      scroller.scrollLeft = dragStartScroll - dx;
+      syncMinimapBrush();
+    });
+    window.addEventListener('mouseup', () => {
+      if (!isDragging) return;
+      isDragging = false;
+      scroller.classList.remove('dragging');
+      setTimeout(() => { wasDragging = false; }, 0);
+    });
+    scroller.addEventListener('scroll', syncMinimapBrush);
+
+    scroller.addEventListener('wheel', (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) {
+        e.preventDefault();
+        const rect = scroller.getBoundingClientRect();
+        const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+        const factor = e.deltaY < 0 ? 1.35 : 1 / 1.35;
+        setZoom(state.zoom * factor, ratio);
+      }
+    }, { passive: false });
+
+    // Minimap click & drag scrubbing
+    const minimapTrack = document.getElementById('minimap-track');
+    let isScrubbing = false;
+    function scrubToClientX(clientX) {
+      const rect = minimapTrack.getBoundingClientRect();
+      const frac = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+      const target = frac * scroller.scrollWidth - scroller.clientWidth * 0.5;
+      scroller.scrollLeft = Math.max(0, Math.min(scroller.scrollWidth - scroller.clientWidth, target));
+      syncMinimapBrush();
+    }
+    minimapTrack.addEventListener('mousedown', (e) => {
+      isScrubbing = true;
+      scrubToClientX(e.clientX);
+    });
+    window.addEventListener('mousemove', (e) => {
+      if (isScrubbing) scrubToClientX(e.clientX);
+    });
+    window.addEventListener('mouseup', () => { isScrubbing = false; });
+
+    // Zoom toolbar buttons
+    document.querySelectorAll('#zoom-controls [data-zoom]').forEach(btn => {
+      btn.onclick = () => setZoom(Number(btn.dataset.zoom), 0.5);
+    });
+    const ZOOM_STEPS = [1, 2, 4, 8, 12, 16, 24, 32];
+    document.getElementById('zoom-in').onclick = () => {
+      const next = ZOOM_STEPS.find(z => z > state.zoom) || 32;
+      setZoom(next, 0.5);
+    };
+    document.getElementById('zoom-out').onclick = () => {
+      const prev = [...ZOOM_STEPS].reverse().find(z => z < state.zoom) || 1;
+      setZoom(prev, 0.5);
+    };
+
+    function resetAndRender() {
+      state.hoverInfo = null;
+      state.pinnedInfo = null;
+      state.pinnedIdx = null;
+      state.zoom = 1;
+      renderDiagram();
+      scroller.scrollLeft = 0;
+    }
+
+    document.getElementById('tab-ascend').onclick = () => { state.mode = 'ascend'; resetAndRender(); };
+    document.getElementById('tab-blnhc').onclick = () => { state.mode = 'blnhc'; resetAndRender(); };
+    document.getElementById('tab-rocm').onclick = () => { state.mode = 'rocm'; resetAndRender(); };
+    document.getElementById('mtp-toggle').onchange = (e) => { state.mtp = e.target.checked; resetAndRender(); };
+
+    let resizeTimer = null;
+    window.addEventListener('resize', () => {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => { renderDiagram(); syncMinimapBrush(); }, 100);
+    });
+
+    renderDiagram();
+  </script>
+</body>
+</html>

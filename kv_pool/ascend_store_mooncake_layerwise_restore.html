@@ -1,0 +1,1319 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AscendStore + Mooncake 逐层回填（Layerwise Restore）图解</title>
+  <style>
+    :root {
+      --bg: #f7f9fc;
+      --surface: #ffffff;
+      --surface-2: #f1f5f9;
+      --border: #dde5f0;
+      --border-strong: #c0cde0;
+      --text: #141c2b;
+      --text-muted: #58677c;
+      --primary: #2563eb;
+      --primary-soft: rgba(37, 99, 235, 0.10);
+      --teal: #0d9488;
+      --teal-soft: rgba(13, 148, 136, 0.12);
+      --amber: #d97706;
+      --amber-soft: rgba(217, 119, 6, 0.13);
+      --purple: #7c3aed;
+      --purple-soft: rgba(124, 58, 237, 0.12);
+      --green: #16a34a;
+      --green-soft: rgba(22, 163, 74, 0.13);
+      --red: #dc2626;
+      --red-soft: rgba(220, 38, 38, 0.12);
+      --code-bg: #eef2f8;
+      --code-fg: #1d4ed8;
+      --shadow: 0 2px 12px rgba(15, 23, 42, 0.05);
+    }
+
+    html[data-theme="dark"] {
+      --bg: #0c111b;
+      --surface: #141c2b;
+      --surface-2: #1c273b;
+      --border: #28364e;
+      --border-strong: #3d5070;
+      --text: #edf2fa;
+      --text-muted: #9baac2;
+      --primary: #3b82f6;
+      --primary-soft: rgba(59, 130, 246, 0.18);
+      --teal: #14b8a6;
+      --teal-soft: rgba(20, 184, 166, 0.18);
+      --amber: #f59e0b;
+      --amber-soft: rgba(245, 158, 11, 0.18);
+      --purple: #a78bfa;
+      --purple-soft: rgba(167, 139, 250, 0.18);
+      --green: #22c55e;
+      --green-soft: rgba(34, 197, 94, 0.18);
+      --red: #ef4444;
+      --red-soft: rgba(239, 68, 68, 0.18);
+      --code-bg: #0f1726;
+      --code-fg: #93c5fd;
+      --shadow: 0 4px 18px rgba(0, 0, 0, 0.35);
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      font-size: 15px;
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+    }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.88em;
+      background: var(--code-bg);
+      color: var(--code-fg);
+      padding: 1px 6px;
+      border-radius: 5px;
+    }
+
+    .container {
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 28px 20px 64px;
+    }
+
+    /* Header */
+    .header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 16px;
+      margin-bottom: 24px;
+      padding-bottom: 18px;
+      border-bottom: 1px solid var(--border);
+    }
+    h1 { margin: 0 0 6px; font-size: 23px; letter-spacing: -0.02em; }
+    h2 { margin: 0 0 10px; font-size: 18px; }
+    h3 { margin: 0 0 8px; font-size: 15px; }
+    p { margin: 0; }
+    .muted { color: var(--text-muted); }
+
+    /* Buttons & Tabs */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 8px 15px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .btn:hover { background: var(--surface-2); border-color: var(--border-strong); }
+    .btn.primary, .btn.active {
+      background: var(--primary);
+      color: #ffffff;
+      border-color: var(--primary);
+    }
+    .btn.primary:hover, .btn.active:hover { filter: brightness(1.07); }
+    .btn.sm { padding: 6px 12px; font-size: 13px; }
+
+    .tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 22px;
+    }
+    .panel { display: none; }
+    .panel.active { display: block; }
+
+    /* Cards */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px 22px;
+      box-shadow: var(--shadow);
+      margin-bottom: 20px;
+    }
+    .callout {
+      background: var(--surface-2);
+      border-left: 4px solid var(--primary);
+      border-radius: 8px;
+      padding: 13px 16px;
+      font-size: 14px;
+    }
+    .callout.green { border-left-color: var(--green); }
+    .callout.amber { border-left-color: var(--amber); }
+
+    .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+    @media (max-width: 820px) {
+      .grid-2 { grid-template-columns: 1fr; }
+    }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+    /* Interactive inline glossary links */
+    .term {
+      color: var(--primary);
+      font-weight: 600;
+      border-bottom: 1.5px dashed var(--primary);
+      cursor: pointer;
+      padding: 0 1px;
+    }
+    .term:hover { background: var(--primary-soft); border-radius: 3px; }
+
+    /* SVG styles */
+    .svg-wrap { width: 100%; overflow-x: auto; }
+    svg text { font-family: inherit; }
+    .step-node { transition: opacity 0.22s ease; cursor: pointer; }
+    .step-edge { transition: opacity 0.22s ease, stroke-width 0.22s ease; }
+    @keyframes dashFlow { to { stroke-dashoffset: -24; } }
+    .edge-anim { stroke-dasharray: 6 6; animation: dashFlow 0.8s linear infinite; }
+    @keyframes softPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+    .pulse { animation: softPulse 1.4s ease-in-out infinite; }
+
+    /* Prefetch window strip */
+    .win-stage {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 16px;
+      margin-top: 14px;
+    }
+    .win-header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 12px;
+      font-size: 13.5px;
+    }
+    .win-formula {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: var(--primary-soft);
+      color: var(--primary);
+      font-size: 12.5px;
+      font-weight: 700;
+    }
+    .win-formula.warn {
+      background: var(--amber-soft);
+      color: var(--amber);
+    }
+    .seg-group {
+      display: inline-flex;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 3px;
+      gap: 3px;
+    }
+    .seg-btn {
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+      padding: 5px 11px;
+      border-radius: 7px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .seg-btn:hover { color: var(--text); }
+    .seg-btn.active { background: var(--primary); color: #fff; }
+    .seg-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .ctrl-label { font-size: 13px; font-weight: 600; color: var(--text-muted); }
+
+    /* Step pill strip */
+    .step-pill {
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text-muted);
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .step-pill.active {
+      background: var(--primary);
+      color: #fff;
+      border-color: var(--primary);
+    }
+
+    /* Bars */
+    .bar-bg {
+      width: 100%;
+      height: 14px;
+      border-radius: 7px;
+      background: var(--surface-2);
+      overflow: hidden;
+      margin-top: 6px;
+    }
+    .bar-fg { height: 100%; border-radius: 7px; transition: width 0.35s ease; }
+
+    /* Legend */
+    .legend { display: flex; flex-wrap: wrap; gap: 16px; font-size: 13px; color: var(--text-muted); }
+    .legend-item { display: inline-flex; align-items: center; gap: 6px; }
+    .dot { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+
+    /* Expandable Glossary Section */
+    .glossary-wrap {
+      margin-top: 32px;
+      padding-top: 24px;
+      border-top: 2px dashed var(--border);
+    }
+    .glossary-head {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    details.gloss-item {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      margin-bottom: 10px;
+      overflow: hidden;
+      transition: border-color 0.2s ease, box-shadow 0.2s ease;
+    }
+    details.gloss-item[open] {
+      border-color: var(--primary);
+    }
+    details.gloss-item.flash {
+      box-shadow: 0 0 0 3px var(--primary-soft);
+      border-color: var(--primary);
+    }
+    details.gloss-item summary {
+      list-style: none;
+      padding: 13px 16px;
+      cursor: pointer;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      font-weight: 600;
+      user-select: none;
+    }
+    details.gloss-item summary::-webkit-details-marker { display: none; }
+    .gloss-tag {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-muted);
+      background: var(--surface-2);
+      padding: 2px 9px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+    .gloss-arrow {
+      font-size: 12px;
+      color: var(--text-muted);
+      transition: transform 0.2s ease;
+      margin-left: 8px;
+    }
+    details.gloss-item[open] .gloss-arrow { transform: rotate(90deg); }
+    .gloss-body {
+      padding: 0 16px 15px;
+      border-top: 1px solid var(--border);
+      padding-top: 12px;
+      font-size: 14px;
+      color: var(--text);
+    }
+    .gloss-body p + p { margin-top: 8px; }
+    .gloss-code {
+      margin-top: 8px;
+      font-size: 12.5px;
+      color: var(--text-muted);
+    }
+
+    .mt-2 { margin-top: 10px; }
+    .mt-3 { margin-top: 16px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+
+    <!-- Header -->
+    <header class="header">
+      <div>
+        <h1>AscendStore + Mooncake 逐层回填（Layerwise Restore）流程</h1>
+        <p class="muted" style="font-size:14px;">
+          用最直观的方式看懂：历史 KV 如何从外部共享池搬回 NPU 显存、为什么能边算边搬。文中蓝色虚线术语均可点击展开解释。
+        </p>
+      </div>
+      <div class="row">
+        <a href="../index.html" class="btn sm" style="text-decoration:none;">← 返回首页</a>
+        <button id="theme-btn" class="btn sm">深色模式</button>
+      </div>
+    </header>
+
+    <!-- 3 Clean Views -->
+    <nav class="tabs">
+      <button class="btn tab-btn active" data-tab="flow">一、完整 6 步流程（逐步演示）</button>
+      <button class="btn tab-btn" data-tab="pipe">二、为什么能边算边搬（错层流水线）</button>
+      <button class="btn tab-btn" data-tab="opt">三、地址生成与提前预建优化</button>
+    </nav>
+
+    <!-- =================================================================== -->
+    <!-- VIEW 1: 6-STEP CLEAN FLOW                                           -->
+    <!-- =================================================================== -->
+    <section id="view-flow" class="panel active">
+      <div class="card">
+        <div class="toolbar">
+          <div class="row">
+            <button id="f-prev" class="btn sm">← 上一步</button>
+            <button id="f-play" class="btn sm primary">▶ 自动播放</button>
+            <button id="f-next" class="btn sm">下一步 →</button>
+          </div>
+          <div id="f-pills" class="row"></div>
+        </div>
+
+        <!-- Spacious 3-Column Flow Diagram -->
+        <div class="svg-wrap mt-3">
+          <svg viewBox="0 0 980 410" style="width:100%; min-width:740px; height:auto;">
+            <defs>
+              <marker id="ar-gray" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M0 1 L10 5 L0 9 z" fill="var(--text-muted)" />
+              </marker>
+              <marker id="ar-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M0 1 L10 5 L0 9 z" fill="var(--primary)" />
+              </marker>
+              <marker id="ar-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M0 1 L10 5 L0 9 z" fill="var(--green)" />
+              </marker>
+              <marker id="ar-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M0 1 L10 5 L0 9 z" fill="var(--amber)" />
+              </marker>
+            </defs>
+
+            <!-- 3 Clean Zones -->
+            <rect x="10" y="12" width="300" height="386" rx="14" fill="var(--surface-2)" stroke="var(--border)" stroke-width="1.5" />
+            <text x="28" y="38" font-size="14" font-weight="700" fill="var(--text)">Host CPU（调度 &amp; 搬运线程）</text>
+
+            <rect x="340" y="12" width="280" height="386" rx="14" fill="var(--surface-2)" stroke="var(--border)" stroke-width="1.5" />
+            <text x="358" y="38" font-size="14" font-weight="700" fill="var(--text)">Mooncake 外部共享池</text>
+
+            <rect x="650" y="12" width="320" height="386" rx="14" fill="var(--surface-2)" stroke="var(--border)" stroke-width="1.5" />
+            <text x="668" y="38" font-size="14" font-weight="700" fill="var(--text)">昇腾 NPU（计算流 &amp; 显存）</text>
+
+            <!-- Edges -->
+            <!-- 1: Lookup -> Mooncake -->
+            <path id="fe-1" class="step-edge" d="M 290 98 L 360 98" stroke="var(--text-muted)" stroke-width="2.2" fill="none" marker-end="url(#ar-gray)" />
+            <!-- 2: Lock -> Mooncake -->
+            <path id="fe-2" class="step-edge" d="M 290 184 L 360 144" stroke="var(--text-muted)" stroke-width="2.2" fill="none" marker-end="url(#ar-gray)" />
+            <!-- 3: Lock -> Recv Thread -->
+            <path id="fe-3" class="step-edge" d="M 160 220 L 160 264" stroke="var(--text-muted)" stroke-width="2.2" fill="none" marker-end="url(#ar-gray)" />
+            <!-- 4: NPU Gate -> Recv Thread -->
+            <path id="fe-4" class="step-edge" d="M 672 150 C 560 215, 420 280, 290 310" stroke="var(--amber)" stroke-width="2.4" fill="none" marker-end="url(#ar-amber)" />
+            <text x="412" y="246" font-size="12.5" font-weight="700" fill="var(--amber)">绿灯放行信号</text>
+            <!-- 5a: Recv -> Mooncake GET -->
+            <path id="fe-5a" class="step-edge" d="M 290 332 L 360 296" stroke="var(--text-muted)" stroke-width="2.4" fill="none" marker-end="url(#ar-gray)" />
+            <!-- 5b: Mooncake -> NPU HBM -->
+            <path id="fe-5b" class="step-edge" d="M 600 296 L 670 308" stroke="var(--text-muted)" stroke-width="2.6" fill="none" marker-end="url(#ar-gray)" />
+            <!-- 6a: HBM -> NPU Compute -->
+            <path id="fe-6a" class="step-edge" d="M 810 258 L 810 198" stroke="var(--text-muted)" stroke-width="2.4" fill="none" marker-end="url(#ar-gray)" />
+            <!-- 6b: Unlock Lease -->
+            <path id="fe-6b" class="step-edge" d="M 290 364 C 330 378, 355 370, 385 352" stroke="var(--text-muted)" stroke-width="2" stroke-dasharray="4 4" fill="none" marker-end="url(#ar-gray)" />
+
+            <!-- CPU Nodes -->
+            <g id="fn-1" class="step-node" data-step="0">
+              <rect x="28" y="60" width="262" height="72" rx="11" fill="var(--surface)" stroke="var(--border)" stroke-width="2" />
+              <text x="44" y="87" font-size="14" font-weight="700" fill="var(--text)">① 查库存（命中检查）</text>
+              <text x="44" y="112" font-size="12.5" fill="var(--text-muted)">先查本地显存，再查共享池</text>
+            </g>
+
+            <g id="fn-2" class="step-node" data-step="1">
+              <rect x="28" y="150" width="262" height="70" rx="11" fill="var(--surface)" stroke="var(--border)" stroke-width="2" />
+              <text x="44" y="177" font-size="14" font-weight="700" fill="var(--text)">② 给数据上锁（加读租约）</text>
+              <text x="44" y="201" font-size="12.5" fill="var(--text-muted)">batch_get_start 防止被驱逐</text>
+            </g>
+
+            <g id="fn-3" class="step-node" data-step="2">
+              <rect x="28" y="264" width="262" height="114" rx="11" fill="var(--surface)" stroke="var(--border)" stroke-width="2" />
+              <text x="44" y="290" font-size="14" font-weight="700" fill="var(--text)">③ 后台搬运线程（受预取深度节流）</text>
+              <text x="44" y="314" font-size="12.5" fill="var(--text-muted)">• 窗口只提前放行「当前层 + 深度 D」</text>
+              <text x="44" y="337" font-size="12.5" fill="var(--text-muted)">• 提前算好地址单，等绿灯立刻发 GET</text>
+              <text x="44" y="360" font-size="12.5" fill="var(--text-muted)">• 搬完唤醒 NPU / 结束解锁租约</text>
+            </g>
+
+            <!-- Mooncake Nodes -->
+            <g id="fn-mc-meta" class="step-node" data-step="1">
+              <rect x="360" y="64" width="240" height="112" rx="11" fill="var(--surface)" stroke="var(--border)" stroke-width="2" />
+              <text x="376" y="92" font-size="14" font-weight="700" fill="var(--text)">库存账本 &amp; 租约锁</text>
+              <text x="376" y="118" font-size="12.5" fill="var(--text-muted)">• 告诉 CPU 哪些块还在池子里</text>
+              <text x="376" y="142" font-size="12.5" fill="var(--text-muted)">• 搬运期间锁住这些块不让删</text>
+              <text x="376" y="164" font-size="12.5" fill="var(--text-muted)">• 全部搬完后释放租约</text>
+            </g>
+
+            <g id="fn-mc-data" class="step-node" data-step="4">
+              <rect x="360" y="246" width="240" height="122" rx="11" fill="var(--surface)" stroke="var(--border)" stroke-width="2" />
+              <text x="376" y="274" font-size="14" font-weight="700" fill="var(--text)">KV 数据仓库（按块存放）</text>
+              <text x="376" y="299" font-size="12.5" fill="var(--text-muted)">同一块里各层紧挨排布：</text>
+              <rect x="376" y="312" width="48" height="28" rx="5" fill="var(--primary)" />
+              <text x="389" y="331" font-size="12" font-weight="700" fill="#fff">L0</text>
+              <rect x="428" y="312" width="48" height="28" rx="5" fill="var(--teal)" />
+              <text x="441" y="331" font-size="12" font-weight="700" fill="#fff">L1</text>
+              <rect x="480" y="312" width="48" height="28" rx="5" fill="var(--teal)" />
+              <text x="493" y="331" font-size="12" font-weight="700" fill="#fff">L2</text>
+              <rect x="532" y="312" width="48" height="28" rx="5" fill="var(--teal)" />
+              <text x="545" y="331" font-size="12" font-weight="700" fill="#fff">L3</text>
+            </g>
+
+            <!-- NPU Nodes -->
+            <g id="fn-npu-comp" class="step-node" data-step="3">
+              <rect x="670" y="64" width="282" height="130" rx="11" fill="var(--surface)" stroke="var(--border)" stroke-width="2" />
+              <text x="686" y="92" font-size="14" font-weight="700" fill="var(--text)">NPU 计算流（红绿灯发出方）</text>
+              <rect x="686" y="108" width="94" height="36" rx="7" fill="var(--surface-2)" stroke="var(--border)" />
+              <text x="702" y="131" font-size="12.5" fill="var(--text-muted)">卡间通信</text>
+              <circle id="f-light" cx="802" cy="126" r="10" fill="var(--amber)" />
+              <rect x="822" y="108" width="114" height="36" rx="7" fill="var(--green-soft)" stroke="var(--green)" />
+              <text x="833" y="131" font-size="12.5" font-weight="700" fill="var(--green)">算第 L 层</text>
+              <text x="686" y="172" font-size="12.5" fill="var(--text-muted)">通信结束进入计算 → 亮绿灯!</text>
+            </g>
+
+            <g id="fn-npu-hbm" class="step-node" data-step="5">
+              <rect x="670" y="258" width="282" height="120" rx="11" fill="var(--surface)" stroke="var(--border)" stroke-width="2" />
+              <text x="686" y="286" font-size="14" font-weight="700" fill="var(--text)">NPU 显存（每层有独立房间）</text>
+              <rect x="686" y="302" width="118" height="36" rx="6" fill="var(--green-soft)" stroke="var(--green)" />
+              <text x="698" y="325" font-size="12.5" font-weight="700" fill="var(--green)">第 L 层 (正在读)</text>
+              <rect x="814" y="302" width="122" height="36" rx="6" fill="var(--primary-soft)" stroke="var(--primary)" />
+              <text x="824" y="325" font-size="12.5" font-weight="700" fill="var(--primary)">L+1.. (正在写入)</text>
+              <text x="686" y="362" font-size="12.5" fill="var(--text-muted)">读写不同层房间，互不打架</text>
+            </g>
+          </svg>
+        </div>
+
+        <!-- Clean Step Card -->
+        <div class="callout mt-3" id="f-card">
+          <div style="font-weight:700; font-size:16px; margin-bottom:6px;" id="f-title"></div>
+          <p id="f-desc"></p>
+          <p id="f-analogy" class="muted mt-2" style="font-size:13.5px;"></p>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- VIEW 2: STAGGERED PIPELINE + PREFETCH DEPTH                         -->
+    <!-- =================================================================== -->
+    <section id="view-pipe" class="panel">
+      <div class="card">
+        <div class="toolbar">
+          <div class="row">
+            <span class="ctrl-label">搬运策略：</span>
+            <button class="btn sm pipe-btn" data-mode="bulk">整块回填</button>
+            <button class="btn sm pipe-btn" data-mode="single">逐层回填（每次 1 层）</button>
+            <button class="btn sm pipe-btn active" data-mode="merged">逐层合并（目标每 4 层）</button>
+          </div>
+          <div class="row">
+            <span class="ctrl-label"><span class="term" data-term="layerwise">预取深度 D</span>：</span>
+            <div class="seg-group" id="depth-group">
+              <button class="seg-btn depth-btn" data-depth="1">D = 1</button>
+              <button class="seg-btn depth-btn" data-depth="2">D = 2</button>
+              <button class="seg-btn depth-btn active" data-depth="4">D = 4</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="callout green mt-3">
+          <strong>两个核心问题一次看懂：</strong><br/>
+          1. <strong>为什么能边算边搬？</strong> NPU 用早已就绪的 <strong>第 L 层 KV</strong> 算第 L 层时，后台趁机把<strong>后面的层</strong>搬进各自的独立显存房间。<br/>
+          2. <strong><span class="term" data-term="layerwise">预取深度（D）</span>管什么？</strong> 它是一扇<strong>滑动窗口</strong>：当 NPU 算到第 L 层时，主线程最多只把 <strong>L ~ L+D</strong> 放进后台队列——既不会提前塞爆队列，也直接决定了多层合并的最大步长（<code>实际合并层数 = min(目标合并数, D)</code>）。
+        </div>
+
+        <!-- Interactive Sliding Prefetch Window -->
+        <div class="win-stage">
+          <div class="win-header">
+            <div class="row">
+              <strong>滑动预取窗口演示（共 8 层 L0~L7）</strong>
+              <span id="win-badge" class="win-formula"></span>
+            </div>
+            <div class="row">
+              <button id="w-prev" class="btn sm">← 上一层</button>
+              <button id="w-play" class="btn sm primary">▶ 推演窗口</button>
+              <button id="w-next" class="btn sm">下一层 →</button>
+            </div>
+          </div>
+
+          <div class="svg-wrap">
+            <svg id="win-svg" viewBox="0 0 940 148" style="width:100%; min-width:700px; height:auto;"></svg>
+          </div>
+
+          <div class="toolbar mt-2">
+            <div class="legend">
+              <span class="legend-item"><span class="dot" style="background:var(--surface-2); border:1.5px solid var(--green);"></span>已算完</span>
+              <span class="legend-item"><span class="dot" style="background:var(--green);"></span>NPU 正在算（当前层）</span>
+              <span class="legend-item"><span class="dot" style="background:var(--primary);"></span>窗口内已入队 / 在搬或就绪</span>
+              <span class="legend-item"><span class="dot" style="background:var(--border-strong);"></span>窗口外（暂不入队）</span>
+            </div>
+            <span id="win-caption" class="muted" style="font-size:13px;"></span>
+          </div>
+        </div>
+
+        <!-- Staggered Timeline Affected by Prefetch Depth -->
+        <div class="toolbar mt-3">
+          <h3>第 0 层 → 第 7 层 接力时间线（随预取深度 D 实时变化）</h3>
+          <div class="legend">
+            <span class="legend-item"><span class="dot" style="background:var(--primary);"></span>后台搬运 KV</span>
+            <span class="legend-item"><span class="dot" style="background:var(--teal);"></span>提前预取缓冲（D&gt;1 提前开搬）</span>
+            <span class="legend-item"><span class="dot" style="background:var(--green);"></span>NPU 算这一层</span>
+            <span class="legend-item"><span class="dot" style="background:var(--red);"></span>NPU 干等（没搬完）</span>
+          </div>
+        </div>
+
+        <div class="svg-wrap mt-2">
+          <svg id="pipe-svg" viewBox="0 0 960 225" style="width:100%; min-width:720px; height:auto;"></svg>
+        </div>
+
+        <p id="pipe-note" class="muted mt-2" style="font-size:14px;"></p>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- VIEW 3: ADDRESS GEN & PRE-BUILD OPTIMIZATION                        -->
+    <!-- =================================================================== -->
+    <section id="view-opt" class="panel">
+      <div class="grid-2">
+        <!-- Optimization 1: Pre-build before Green Light -->
+        <div class="card" style="margin-bottom:0;">
+          <h2>优化 1：等红灯时就提前把“地址单”算好</h2>
+          <p class="muted" style="font-size:13.5px; margin-bottom:14px;">
+            算地址只是 CPU 做乘法（不碰 NPU 显存），完全不用干等到 <span class="term" data-term="gate">红绿灯门控</span> 亮起才动手。
+          </p>
+
+          <div style="margin-bottom:16px;">
+            <div style="font-size:13px; font-weight:600; margin-bottom:6px;">❌ 原做法：傻等红灯 → 亮绿灯后才算地址（耽误起跑）</div>
+            <div style="display:flex; height:36px; gap:4px; font-size:12.5px; font-weight:600; color:#fff;">
+              <div style="flex:3; background:var(--amber); border-radius:6px; display:flex; align-items:center; justify-content:center;">傻等红灯</div>
+              <div style="flex:2.4; background:var(--purple); border-radius:6px; display:flex; align-items:center; justify-content:center;">绿灯后才算地址</div>
+              <div style="flex:4; background:var(--primary); border-radius:6px; display:flex; align-items:center; justify-content:center;">开始搬数据（晚了）</div>
+            </div>
+          </div>
+
+          <div>
+            <div style="font-size:13px; font-weight:600; margin-bottom:6px;">✅ 优化后：等红灯空档顺手算完 → 绿灯一亮立刻搬</div>
+            <div style="display:flex; height:36px; gap:4px; font-size:12.5px; font-weight:600; color:#fff;">
+              <div style="flex:1.4; background:var(--purple); border-radius:6px; display:flex; align-items:center; justify-content:center;">提前算好</div>
+              <div style="flex:1.6; background:var(--amber); border-radius:6px; display:flex; align-items:center; justify-content:center;">等绿灯</div>
+              <div style="flex:4; background:var(--primary); border-radius:6px; display:flex; align-items:center; justify-content:center;">0 延迟立刻搬数据</div>
+              <div style="flex:2.4; background:var(--green-soft); color:var(--green); border:1px solid var(--green); border-radius:6px; display:flex; align-items:center; justify-content:center;">提前完工</div>
+            </div>
+          </div>
+
+          <div class="callout amber mt-3" style="font-size:13.5px;">
+            <strong>类比：</strong>去银行办业务，不要等叫到号了才在柜台前掏笔填表；在排队等叫号（等设备事件）时提前把表填好，一叫号直接递进去。
+          </div>
+        </div>
+
+        <!-- Optimization 2: Group Address Gen Benchmark -->
+        <div class="card" style="margin-bottom:0;">
+          <h2>优化 2：多层地址一次生成（告别逐层拼接）</h2>
+          <p class="muted" style="font-size:13.5px; margin-bottom:12px;">
+            当把相邻 4 层打包成一次拉取时（<span class="term" data-term="merge">多层合并</span>），用 1 次二维矩阵乘法直接算出 4 层的全部地址，比“逐层算完再逐行拼接”提速 <strong>64%</strong>。
+          </p>
+
+          <div class="row" style="margin-bottom:14px;">
+            <span class="muted" style="font-size:13px;">切换命中块数：</span>
+            <button class="btn sm b-btn" data-n="32">32 块</button>
+            <button class="btn sm b-btn" data-n="512">512 块</button>
+            <button class="btn sm b-btn active" data-n="1536">1,536 块</button>
+          </div>
+
+          <div id="b-bars" style="display:grid; gap:12px;"></div>
+          <p class="muted mt-3" style="font-size:12.5px;">
+            数据来自实测微基准（64 层 × 2 分量，每 4 层合并，15 轮中位耗时）。算本地地址用 <span class="term" data-term="stride">物理步长</span>，算远端偏移用 <span class="term" data-term="stride">有效长度</span>。
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- EXPANDABLE GLOSSARY (ALWAYS AVAILABLE AT BOTTOM)                    -->
+    <!-- =================================================================== -->
+    <section class="glossary-wrap" id="glossary">
+      <div class="glossary-head">
+        <div>
+          <h2 style="margin:0;">术语小词典（点击展开白话解释）</h2>
+          <p class="muted" style="font-size:13.5px;">对上面的名词不熟？点开对应卡片，也可以直接点击正文里的蓝色虚线词自动展开。</p>
+        </div>
+        <div class="row">
+          <button id="g-open-all" class="btn sm">全部展开</button>
+          <button id="g-close-all" class="btn sm">全部收起</button>
+        </div>
+      </div>
+
+      <details class="gloss-item" id="term-kvpool">
+        <summary>
+          <span>什么是 KV Cache 和 KV Pool（外部共享池）？</span>
+          <span><span class="gloss-tag">基础概念</span><span class="gloss-arrow">▶</span></span>
+        </summary>
+        <div class="gloss-body">
+          <p><strong>大白话：</strong>大模型读完一段长文本（比如 10 万字文档）后，会把理解过程中的中间笔记存成 <strong>KV Cache</strong>。下次再来同一个文档或继续多轮对话时，直接翻旧笔记，不用从头重算。</p>
+          <p><strong>为什么需要 KV Pool：</strong>NPU 自己的显存（HBM）又贵又小，装不下所有用户的旧笔记。<strong>KV Pool（如 Mooncake）</strong>就是把旧笔记存到更大的外部大仓库（主机内存或分布式内存池）里，需要时再搬回 NPU 显存——这个“搬回来”的过程就叫 <strong>Restore（回填）</strong>。</p>
+        </div>
+      </details>
+
+      <details class="gloss-item" id="term-block">
+        <summary>
+          <span>什么是块（Block）与前缀哈希（Prefix Hash）？</span>
+          <span><span class="gloss-tag">基础概念</span><span class="gloss-arrow">▶</span></span>
+        </summary>
+        <div class="gloss-body">
+          <p><strong>块（Block）：</strong>显存不会把整句话一整段连续存下来，而是像活页笔记本一样，每固定数量个 token（比如 128 个）切成一页，叫做一个 <strong>Block</strong>。这些块在显存里是乱序分配编号（<code>block_id</code>）的。</p>
+          <p><strong>前缀哈希（Prefix Hash）：</strong>给每一页连同它前面所有内容算一个唯一指纹。只要两个请求的前面几万字一模一样，它们的块指纹就完全相同，Mooncake 就能直接认出来并复用。</p>
+        </div>
+      </details>
+
+      <details class="gloss-item" id="term-lease">
+        <summary>
+          <span>什么是「租约（Lease）」？为什么查到命中后还要先加租约？</span>
+          <span><span class="gloss-tag">核心机制</span><span class="gloss-arrow">▶</span></span>
+        </summary>
+        <div class="gloss-body">
+          <p><strong>大白话：</strong>租约就是仓库里的<strong>“占位封条 / 临时保护锁”</strong>。</p>
+          <p><strong>为什么必须要有它：</strong>Mooncake 是所有请求共用的大仓库，容量满了就会自动清理（驱逐）旧数据。如果不加租约，很可能出现：<em>第 1 毫秒调度器查到“这些块还在”，第 2 毫秒还没来得及搬，就被别的新请求挤出删掉了！</em></p>
+          <p><strong>怎么运作（两头配对）：</strong>开始搬运前先调 <code>batch_get_start</code> 给这批块<strong>贴上读租约</strong>（仓库承诺搬运期间绝不删除它们）；等所有层都搬完进 NPU 后，再调 <code>batch_get_end</code> <strong>撕掉租约</strong>，仓库之后就可以正常淘汰冷数据了。</p>
+        </div>
+      </details>
+
+      <details class="gloss-item" id="term-layerwise">
+        <summary>
+          <span>什么是逐层回填（Layerwise Restore）与预取深度（Prefetch Depth）？</span>
+          <span><span class="gloss-tag">流水线</span><span class="gloss-arrow">▶</span></span>
+        </summary>
+        <div class="gloss-body">
+          <p><strong>逐层回填：</strong>大模型有几十层（比如 60/64 层）。传统的“整块回填”必须等全部层都搬完才开始算第 0 层；<strong>逐层回填</strong>是只等第 0 层搬完就立刻开算，同时后台边算第 L 层、边搬后面的层，把搬运时间藏在计算后面。</p>
+          <p><strong>预取深度（<code>layerwise_prefetch_layers</code>，简称 D）：</strong>是一扇跟着当前计算层前进的<strong>滑动放行窗口</strong>——NPU 正在算第 <code>L</code> 层时，主线程最多只把 <code>[L .. L+D]</code> 放进后台队列，超过 <code>L+D</code> 的层暂不入队。</p>
+          <p><strong>为什么 D 既不能太小也不能太大：</strong></p>
+          <p>• <strong>太小（如 D=1）</strong>：只提前挂 1 层，一旦网络抖动就会立刻卡停 NPU；而且代码会强制 <code>实际合并层数 = min(merge_layers, D)</code>，D=1 时无法做多层合并。</p>
+          <p>• <strong>适中（如 D=2 或 D=4）</strong>：既能吸收网络抖动，也能在 D=4 时解锁 4 层打包一次 GET（第 0 层单搬保起步，后续每 4 层合并）。</p>
+          <p>• <strong>太大（如把全部 60 层一次塞进去）</strong>：会在首层前塞满队列与预建开销，放大取消/重试时的无用传输。</p>
+        </div>
+      </details>
+
+      <details class="gloss-item" id="term-gate">
+        <summary>
+          <span>什么是「红绿灯门控 / 设备事件（attention_start_gate）」？</span>
+          <span><span class="gloss-tag">并发同步</span><span class="gloss-arrow">▶</span></span>
+        </summary>
+        <div class="gloss-body">
+          <p><strong>大白话：</strong>它是 NPU 计算流发给后台搬运线程的<strong>“放行绿灯”</strong>。</p>
+          <p><strong>为什么要等这盏灯：</strong>NPU 在算每一层 Attention 之前，通常正在做多卡通信（HCCL）。如果后台搬运线程这时候抢着从网络拉 KV，会和卡间通信抢带宽甚至互相拖慢。所以 NPU 在<strong>跑完通信、刚进入 Attention 计算的瞬间</strong>发一个硬件事件（<code>event.record</code>）点亮绿灯，后台收到绿灯再开始拉下一层的 KV。</p>
+          <p><strong>优化点：</strong>在等绿灯亮起前，CPU 完全可以先顺手把地址清单算好，一亮绿灯立刻开拉。</p>
+        </div>
+      </details>
+
+      <details class="gloss-item" id="term-merge">
+        <summary>
+          <span>什么是「多层合并」与「整组一次生成地址」？</span>
+          <span><span class="gloss-tag">性能优化</span><span class="gloss-arrow">▶</span></span>
+        </summary>
+        <div class="gloss-body">
+          <p><strong>多层合并（<code>kv_pool_get_merge_layers</code>）：</strong>逐层回填并不要求“每次只能搬 1 层”。第 0 层单独搬（为了尽快起步），从第 1 层起可以把相邻的 4 层打包成 <strong>1 次 Mooncake GET</strong> 一起搬，大幅减少网络请求次数。</p>
+          <p><strong>整组一次生成地址：</strong>既然打包的这 4 层要搬的块号完全一样，就不要分开算 4 次再拼接，而是用 1 次二维 NumPy 矩阵广播一次性算出全部 4 层的目标地址，CPU 耗时直接降 64%。</p>
+        </div>
+      </details>
+
+      <details class="gloss-item" id="term-stride">
+        <summary>
+          <span>什么是「物理步长（block_stride）」与「有效长度（block_len）」？</span>
+          <span><span class="gloss-tag">内存地址</span><span class="gloss-arrow">▶</span></span>
+        </summary>
+        <div class="gloss-body">
+          <p><strong>有效长度（<code>block_len</code>）：</strong>这个块里真正存了多少字节的有效 KV 数据。Mooncake 远端仓库里数据是紧凑挨着存的，没有空隙，所以算<strong>远端读取偏移</strong>必须按 <code>block_len</code> 累加。</p>
+          <p><strong>物理步长（<code>block_stride</code>）：</strong>在 NPU 显存里，硬件为了对齐加速，每个块后面可能会留一点空白填充（padding），所以相邻两个块起点之间的实际间隔 <code>block_stride &gt;= block_len</code>。算<strong>本地 NPU 写入地址</strong>时必须用 <code>基址 + block_id × block_stride</code>，否则就会写歪。</p>
+        </div>
+      </details>
+    </section>
+
+  </div>
+
+  <script>
+    // =========================================================================
+    // THEME TOGGLE
+    // =========================================================================
+    const themeBtn = document.getElementById('theme-btn');
+    themeBtn.addEventListener('click', () => {
+      const root = document.documentElement;
+      const dark = root.getAttribute('data-theme') === 'dark';
+      root.setAttribute('data-theme', dark ? 'light' : 'dark');
+      themeBtn.textContent = dark ? '深色模式' : '浅色模式';
+    });
+
+    // =========================================================================
+    // VIEW TABS
+    // =========================================================================
+    const tabBtns = document.querySelectorAll('.tab-btn');
+    const panels = document.querySelectorAll('.panel');
+    tabBtns.forEach(btn => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.tab;
+        tabBtns.forEach(b => b.classList.toggle('active', b === btn));
+        panels.forEach(p => p.classList.toggle('active', p.id === `view-${id}`));
+      });
+    });
+
+    // =========================================================================
+    // CLICKABLE INLINE TERMS -> SCROLL & EXPAND GLOSSARY
+    // =========================================================================
+    function openGlossaryTerm(termId) {
+      const target = document.getElementById(`term-${termId}`);
+      if (!target) return;
+      target.open = true;
+      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      target.classList.remove('flash');
+      void target.offsetWidth;
+      target.classList.add('flash');
+      setTimeout(() => target.classList.remove('flash'), 1600);
+    }
+
+    function bindTermClicks(scope = document) {
+      scope.querySelectorAll('.term').forEach(el => {
+        el.addEventListener('click', () => openGlossaryTerm(el.dataset.term));
+      });
+    }
+    bindTermClicks();
+
+    document.getElementById('g-open-all').addEventListener('click', () => {
+      document.querySelectorAll('details.gloss-item').forEach(d => d.open = true);
+    });
+    document.getElementById('g-close-all').addEventListener('click', () => {
+      document.querySelectorAll('details.gloss-item').forEach(d => d.open = false);
+    });
+
+    // =========================================================================
+    // VIEW 1: 6-STEP FLOW WALKTHROUGH
+    // =========================================================================
+    const STEPS = [
+      {
+        pill: '① 查库存',
+        title: '第一步：查库存（命中检查）',
+        desc: '收到用户的长文本请求后，调度器先把它切成固定大小的 <span class="term" data-term="block">块（Block）</span> 并算出 <span class="term" data-term="block">前缀哈希</span>。先看 NPU 本地显存里已经命中了多少块，剩下的部分再向 <span class="term" data-term="kvpool">Mooncake 共享池</span> 查询有没有现成库存。',
+        analogy: '就像做菜前先看灶台（NPU 显存）上还剩哪些切好的菜，缺的再去大冷库（Mooncake）查库存单。',
+        nodes: ['fn-1', 'fn-mc-meta'],
+        edges: ['fe-1'],
+        light: 'var(--text-muted)'
+      },
+      {
+        pill: '② 加租约',
+        title: '第二步：给数据上锁（加读租约）',
+        desc: '查到外部池里有货后，Worker 在开始推理前会调用 <code>batch_get_start</code>，给这批命中的块加上 <span class="term" data-term="lease">读租约（Lease）</span>，让共享池在搬运完成前绝对不能把它们清理掉，同时分配好 NPU 本地的目标块编号。',
+        analogy: '去仓库搬货前先贴上“已预约”封条，防止你推车走到一半，仓库管理员把这批货当过期品清掉了。',
+        nodes: ['fn-2', 'fn-mc-meta'],
+        edges: ['fe-2', 'fe-3'],
+        light: 'var(--amber)'
+      },
+      {
+        pill: '③ 算清单',
+        title: '第三步：后台线程提前算好“搬运地址清单”',
+        desc: '后台接收线程拿到任务后，在等 NPU 放行之前就先算好清单：每一块该从 Mooncake 对象的第几个字节读（按 <span class="term" data-term="stride">有效长度</span>），以及写回 NPU 显存的哪个精确地址（按 <span class="term" data-term="stride">物理步长</span>）。开启 <span class="term" data-term="merge">多层合并</span> 时，1 次二维矩阵计算就能同时生成多层地址。',
+        analogy: '在排队等叫号的空档里提前把批量提货单填好，一会儿叫到号直接递进去，不耽误窗口时间。',
+        nodes: ['fn-3'],
+        edges: ['fe-3'],
+        light: 'var(--amber)'
+      },
+      {
+        pill: '④ 等绿灯',
+        title: '第四步：等 NPU 亮绿灯放行（设备门控）',
+        desc: '对于第 0 层，后台立刻开搬让 NPU 尽快起步；对于后续提前排队的 <span class="term" data-term="layerwise">预取层</span>，后台会等待 NPU 发出 <span class="term" data-term="gate">红绿灯门控</span> 信号——等 NPU 跑完当前层前面的卡间通信、进入 Attention 计算窗口的瞬间，绿灯亮起！',
+        analogy: '仓库保安等前一批货车离开路口（卡间通信结束）才开闸放行，避免两股车流堵在一条路上。',
+        nodes: ['fn-3', 'fn-npu-comp'],
+        edges: ['fe-4'],
+        light: 'var(--green)'
+      },
+      {
+        pill: '⑤ 错层搬运',
+        title: '第五步：边算第 L 层、边搬第 L+1（或 L+1..L+4）层',
+        desc: '绿灯一亮，后台立刻发 <code>batch_copy_get</code>，把共享池里的 KV 直写进 NPU 显存里<strong>下一层的独立房间</strong>。此时 NPU 正在读<strong>早已搬好的第 L 层 KV</strong> 做计算，两者读写的是不同层，互不干扰、完美并行！',
+        analogy: '厨师正在炒第 1 道菜（用已备好的 1 号菜），配菜员趁机把第 2~5 道菜搬进各自的盆里，炒完下一道直接下锅。',
+        nodes: ['fn-3', 'fn-mc-data', 'fn-npu-comp', 'fn-npu-hbm'],
+        edges: ['fe-5a', 'fe-5b'],
+        light: 'var(--green)'
+      },
+      {
+        pill: '⑥ 唤醒解锁',
+        title: '第六步：唤醒下一层计算，全部搬完后释放租约',
+        desc: '数据写进 NPU 显存后，后台触发完成事件（<code>event.set()</code>）通知主线程“下一层就绪，可以零等待开算”。等整轮模型最后一层也处理完（或请求中止且在途传输全部结束后），调用 <code>batch_get_end</code> 解除 <span class="term" data-term="lease">读租约</span>，闭环完成。',
+        analogy: '所有货都安全进库后，撕掉仓库上的“已预约”封条，恢复正常管理。',
+        nodes: ['fn-npu-hbm', 'fn-npu-comp', 'fn-3', 'fn-mc-meta'],
+        edges: ['fe-6a', 'fe-6b'],
+        light: 'var(--text-muted)'
+      }
+    ];
+
+    let curStep = 0;
+    let timer = null;
+    const pillsEl = document.getElementById('f-pills');
+    STEPS.forEach((s, i) => {
+      const b = document.createElement('button');
+      b.className = 'step-pill';
+      b.textContent = s.pill;
+      b.addEventListener('click', () => { stopAuto(); showStep(i); });
+      pillsEl.appendChild(b);
+    });
+    document.querySelectorAll('.step-node').forEach(el => {
+      el.addEventListener('click', () => { stopAuto(); showStep(Number(el.dataset.step)); });
+    });
+
+    function showStep(idx) {
+      curStep = (idx + STEPS.length) % STEPS.length;
+      const s = STEPS[curStep];
+      document.getElementById('f-title').textContent = s.title;
+      document.getElementById('f-desc').innerHTML = s.desc;
+      document.getElementById('f-analogy').textContent = '💡 类比：' + s.analogy;
+      bindTermClicks(document.getElementById('f-card'));
+
+      pillsEl.querySelectorAll('.step-pill').forEach((p, i) => p.classList.toggle('active', i === curStep));
+
+      document.querySelectorAll('.step-node').forEach(n => {
+        const active = s.nodes.includes(n.id);
+        n.style.opacity = active ? '1' : '0.35';
+        const r = n.querySelector('rect');
+        if (r) {
+          r.setAttribute('stroke', active ? 'var(--primary)' : 'var(--border)');
+          r.setAttribute('stroke-width', active ? '3' : '1.5');
+        }
+      });
+
+      document.querySelectorAll('.step-edge').forEach(e => {
+        const active = s.edges.includes(e.id);
+        e.style.opacity = active ? '1' : '0.2';
+        e.classList.toggle('edge-anim', active);
+        if (e.id === 'fe-4') {
+          e.setAttribute('stroke', active ? 'var(--green)' : 'var(--amber)');
+          e.setAttribute('marker-end', active ? 'url(#ar-green)' : 'url(#ar-amber)');
+          e.setAttribute('stroke-width', active ? '3.2' : '2');
+        } else {
+          e.setAttribute('stroke', active ? 'var(--primary)' : 'var(--text-muted)');
+          e.setAttribute('marker-end', active ? 'url(#ar-blue)' : 'url(#ar-gray)');
+          e.setAttribute('stroke-width', active ? '3.2' : '2');
+        }
+      });
+
+      const light = document.getElementById('f-light');
+      light.setAttribute('fill', s.light);
+      light.classList.toggle('pulse', curStep === 3 || curStep === 4);
+    }
+
+    function stopAuto() {
+      if (timer) {
+        clearInterval(timer);
+        timer = null;
+        document.getElementById('f-play').textContent = '▶ 自动播放';
+      }
+    }
+    document.getElementById('f-prev').addEventListener('click', () => { stopAuto(); showStep(curStep - 1); });
+    document.getElementById('f-next').addEventListener('click', () => { stopAuto(); showStep(curStep + 1); });
+    document.getElementById('f-play').addEventListener('click', () => {
+      if (timer) { stopAuto(); }
+      else {
+        document.getElementById('f-play').textContent = '⏸ 暂停';
+        timer = setInterval(() => showStep(curStep + 1), 3200);
+      }
+    });
+    showStep(0);
+
+    // =========================================================================
+    // VIEW 2: SLIDING PREFETCH WINDOW + STAGGERED PIPELINE
+    // =========================================================================
+    const TOTAL_LAYERS = 8;
+    const TARGET_MERGE = 4;
+    let pipeMode = 'merged';
+    let prefetchDepth = 4;
+    let currentLayer = 0; // 0..7
+    let winTimer = null;
+
+    function effectiveMerge() {
+      if (pipeMode !== 'merged') return 1;
+      return Math.min(TARGET_MERGE, prefetchDepth);
+    }
+
+    // Build layer groups for merged mode: L0 alone, then chunks of effMerge
+    function getMergedGroups(eff) {
+      const groups = [[0]];
+      for (let s = 1; s < TOTAL_LAYERS; s += eff) {
+        const g = [];
+        for (let i = s; i < Math.min(s + eff, TOTAL_LAYERS); i++) g.push(i);
+        groups.push(g);
+      }
+      return groups;
+    }
+
+    function stopWinAuto() {
+      if (winTimer) {
+        clearInterval(winTimer);
+        winTimer = null;
+        document.getElementById('w-play').textContent = '▶ 推演窗口';
+      }
+    }
+
+    document.querySelectorAll('.pipe-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        pipeMode = btn.dataset.mode;
+        document.querySelectorAll('.pipe-btn').forEach(b => b.classList.toggle('active', b === btn));
+        document.querySelectorAll('.depth-btn').forEach(b => {
+          b.disabled = (pipeMode === 'bulk');
+        });
+        renderPipeView();
+      });
+    });
+
+    document.querySelectorAll('.depth-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (pipeMode === 'bulk') return;
+        prefetchDepth = Number(btn.dataset.depth);
+        document.querySelectorAll('.depth-btn').forEach(b => b.classList.toggle('active', b === btn));
+        renderPipeView();
+      });
+    });
+
+    document.getElementById('w-prev').addEventListener('click', () => {
+      stopWinAuto();
+      currentLayer = (currentLayer - 1 + TOTAL_LAYERS) % TOTAL_LAYERS;
+      renderPipeView();
+    });
+    document.getElementById('w-next').addEventListener('click', () => {
+      stopWinAuto();
+      currentLayer = (currentLayer + 1) % TOTAL_LAYERS;
+      renderPipeView();
+    });
+    document.getElementById('w-play').addEventListener('click', () => {
+      if (winTimer) {
+        stopWinAuto();
+      } else {
+        document.getElementById('w-play').textContent = '⏸ 暂停';
+        winTimer = setInterval(() => {
+          currentLayer = (currentLayer + 1) % TOTAL_LAYERS;
+          renderPipeView();
+        }, 1600);
+      }
+    });
+
+    function drawWindow() {
+      const svg = document.getElementById('win-svg');
+      const badge = document.getElementById('win-badge');
+      const caption = document.getElementById('win-caption');
+      const xStart = 24, boxW = 98, gap = 16, yBox = 44, boxH = 54;
+      const step = boxW + gap;
+      let html = '';
+
+      if (pipeMode === 'bulk') {
+        badge.className = 'win-formula warn';
+        badge.textContent = '整块模式：无预取窗口（一次搬全 8 层）';
+        caption.textContent = '整块回填不分窗口，必须等 L0~L7 全部搬完后 NPU 才开始算 L0。';
+        // Outer dashed box covering all 8 layers
+        html += `<rect x="${xStart - 8}" y="${yBox - 28}" width="${TOTAL_LAYERS * step - gap + 16}" height="${boxH + 42}" rx="12" fill="var(--primary-soft)" stroke="var(--primary)" stroke-width="2" stroke-dasharray="6 4" />`;
+        html += `<text x="${xStart + 4}" y="${yBox - 10}" font-size="12.5" font-weight="700" fill="var(--primary)">一次性整块搬运 L0 ~ L7（无逐层滑动窗口）</text>`;
+        for (let i = 0; i < TOTAL_LAYERS; i++) {
+          const x = xStart + i * step;
+          const isDone = i < currentLayer;
+          const isCur = i === currentLayer;
+          const fill = isCur ? 'var(--green)' : (isDone ? 'var(--surface)' : 'var(--primary)');
+          const stroke = isDone ? 'var(--green)' : fill;
+          const fg = isDone ? 'var(--green)' : '#fff';
+          const sub = isCur ? '正在算' : (isDone ? '已算完' : '早已搬好');
+          html += `<g style="cursor:pointer" data-layer="${i}">`;
+          html += `<rect x="${x}" y="${yBox}" width="${boxW}" height="${boxH}" rx="9" fill="${fill}" stroke="${stroke}" stroke-width="2" />`;
+          html += `<text x="${x + boxW / 2}" y="${yBox + 23}" text-anchor="middle" font-size="14" font-weight="700" fill="${fg}">L${i}</text>`;
+          html += `<text x="${x + boxW / 2}" y="${yBox + 42}" text-anchor="middle" font-size="11.5" fill="${fg}" opacity="0.92">${sub}</text>`;
+          html += `</g>`;
+        }
+        svg.innerHTML = html;
+        bindLayerClicks(svg);
+        return;
+      }
+
+      const winEnd = Math.min(currentLayer + prefetchDepth, TOTAL_LAYERS - 1);
+      const eff = effectiveMerge();
+
+      if (pipeMode === 'merged') {
+        if (eff < TARGET_MERGE) {
+          badge.className = 'win-formula warn';
+          badge.textContent = `预取深度 D=${prefetchDepth} → 合并受限：实际仅合并 ${eff} 层（min(4, ${prefetchDepth})）`;
+        } else {
+          badge.className = 'win-formula';
+          badge.textContent = `预取深度 D=${prefetchDepth} → 完整解锁 4 层合并（min(4, ${prefetchDepth}) = 4）`;
+        }
+      } else {
+        badge.className = 'win-formula';
+        badge.textContent = `当前算 L${currentLayer} · 滑动窗口 [L${currentLayer} .. L${winEnd}]（向前预取 ${winEnd - currentLayer} 层）`;
+      }
+
+      // Highlight sliding prefetch window [currentLayer .. winEnd]
+      const wx = xStart + currentLayer * step - 8;
+      const ww = (winEnd - currentLayer + 1) * step - gap + 16;
+      html += `<rect x="${wx}" y="${yBox - 30}" width="${ww}" height="${boxH + 42}" rx="12" fill="var(--primary-soft)" stroke="var(--primary)" stroke-width="2.2" stroke-dasharray="6 4" />`;
+      const labelAnchor = wx > 680 ? 'end' : 'start';
+      const labelX = wx > 680 ? (wx + ww - 8) : (wx + 10);
+      html += `<text x="${labelX}" y="${yBox - 11}" text-anchor="${labelAnchor}" font-size="12" font-weight="700" fill="var(--primary)">预取窗口 [L${currentLayer}..L${winEnd}] (D=${prefetchDepth})</text>`;
+
+      // In merged mode, show group brackets under the boxes
+      const groups = pipeMode === 'merged' ? getMergedGroups(eff) : [];
+      if (pipeMode === 'merged') {
+        groups.forEach(g => {
+          const gx1 = xStart + g[0] * step;
+          const gx2 = xStart + g[g.length - 1] * step + boxW;
+          const gy = yBox + boxH + 18;
+          const activeGroup = g[0] <= winEnd && g[g.length - 1] >= currentLayer;
+          const color = g.length > 1 ? (activeGroup ? 'var(--teal)' : 'var(--border-strong)') : 'var(--text-muted)';
+          const label = g.length === 1 ? `L${g[0]} 单搬(快启动)` : `打包 GET: L${g[0]}~L${g[g.length - 1]} (${g.length}层)`;
+          html += `<path d="M ${gx1 + 4} ${gy - 6} L ${gx1 + 4} ${gy} L ${gx2 - 4} ${gy} L ${gx2 - 4} ${gy - 6}" fill="none" stroke="${color}" stroke-width="2" />`;
+          html += `<text x="${(gx1 + gx2) / 2}" y="${gy + 16}" text-anchor="middle" font-size="11.5" font-weight="700" fill="${color}">${label}</text>`;
+        });
+      }
+
+      // Draw 8 layer cells
+      for (let i = 0; i < TOTAL_LAYERS; i++) {
+        const x = xStart + i * step;
+        let fill, stroke, fg, sub;
+        if (i < currentLayer) {
+          fill = 'var(--surface)'; stroke = 'var(--green)'; fg = 'var(--green)'; sub = '已算完';
+        } else if (i === currentLayer) {
+          fill = 'var(--green)'; stroke = 'var(--green)'; fg = '#fff'; sub = '正在算';
+        } else if (i <= winEnd) {
+          fill = 'var(--primary)'; stroke = 'var(--primary)'; fg = '#fff';
+          sub = (i === currentLayer + 1) ? '优先搬/就绪' : `提前排队(+${i - currentLayer})`;
+        } else {
+          fill = 'var(--surface)'; stroke = 'var(--border-strong)'; fg = 'var(--text-muted)'; sub = '窗口外暂等';
+        }
+        html += `<g style="cursor:pointer" data-layer="${i}">`;
+        html += `<rect x="${x}" y="${yBox}" width="${boxW}" height="${boxH}" rx="9" fill="${fill}" stroke="${stroke}" stroke-width="2" />`;
+        html += `<text x="${x + boxW / 2}" y="${yBox + 23}" text-anchor="middle" font-size="14" font-weight="700" fill="${fg}">L${i}</text>`;
+        html += `<text x="${x + boxW / 2}" y="${yBox + 42}" text-anchor="middle" font-size="11.5" fill="${fg}" opacity="0.92">${sub}</text>`;
+        html += `</g>`;
+      }
+
+      svg.innerHTML = html;
+      bindLayerClicks(svg);
+
+      const outsideCount = TOTAL_LAYERS - 1 - winEnd;
+      caption.textContent = outsideCount > 0
+        ? `点击任意层体验滑动：L${winEnd + 1}~L${TOTAL_LAYERS - 1} 共 ${outsideCount} 层留在窗口外，等 NPU 推进后再入队。`
+        : `窗口已覆盖至最后一层 L${TOTAL_LAYERS - 1}，所有剩余层均已放行入队。`;
+    }
+
+    function bindLayerClicks(svg) {
+      svg.querySelectorAll('g[data-layer]').forEach(g => {
+        g.addEventListener('click', () => {
+          stopWinAuto();
+          currentLayer = Number(g.dataset.layer);
+          renderPipeView();
+        });
+      });
+    }
+
+    function drawPipe() {
+      const svg = document.getElementById('pipe-svg');
+      const x0 = 112, yTop = 34, yBot = 132, h = 44;
+      const scale = 2.05; // px per unit time (max ~400 units -> ~820px)
+      let html = '';
+
+      const tx = (t) => x0 + t * scale;
+      const tw = (dt) => Math.max(18, dt * scale);
+
+      const box = (tStart, dur, y, bg, txt, fg = '#fff', highlight = false) => {
+        const x = tx(tStart), w = tw(dur);
+        const stroke = highlight ? 'var(--text)' : 'none';
+        const sw = highlight ? 2.5 : 0;
+        html += `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="7" fill="${bg}" stroke="${stroke}" stroke-width="${sw}" />`;
+        const fs = w < 46 ? 10.5 : (w < 68 ? 11.5 : 12.5);
+        html += `<text x="${x + w / 2}" y="${y + 27}" text-anchor="middle" font-size="${fs}" font-weight="700" fill="${fg}">${txt}</text>`;
+      };
+      const link = (t, label, yOff = 24) => {
+        const x = tx(t);
+        html += `<line x1="${x}" y1="${yTop + h}" x2="${x}" y2="${yBot}" stroke="var(--green)" stroke-width="1.8" stroke-dasharray="4 3" />`;
+        if (label) {
+          html += `<text x="${x + 5}" y="${yTop + h + yOff}" font-size="11.5" font-weight="700" fill="var(--green)">${label}</text>`;
+        }
+      };
+
+      const noteEl = document.getElementById('pipe-note');
+
+      if (pipeMode === 'bulk') {
+        const bulkCopy = 165;
+        const compDur = 28;
+        box(0, bulkCopy, yTop, 'var(--primary)', '一次性搬完 L0 ~ L7 全部 KV');
+        box(0, bulkCopy, yBot, 'var(--red)', 'NPU 全程干等 8 层都搬完');
+        link(bulkCopy, '全搬完才开算');
+        let t = bulkCopy + 2;
+        for (let i = 0; i < TOTAL_LAYERS; i++) {
+          box(t, compDur - 2, yBot, 'var(--green)', `L${i}`, '#fff', i === currentLayer);
+          t += compDur;
+        }
+        noteEl.textContent = '整块回填（无预取窗口）：必须等全部 8 层搬完才能启动 L0，首层等待最长，总耗时约 389 单位。';
+      } else if (pipeMode === 'single') {
+        // Simulate 8 layers with realistic network jitter on L2 (takes 44 vs normal 22)
+        // Compute takes 34 per layer.
+        // Release time of layer k: submitted when currentLayer reaches k - depth (0 if k <= depth)
+        const copyDur = [22, 22, 44, 22, 22, 22, 22, 22]; // L2 has a network spike!
+        const compDur = 34;
+        const readyTime = new Array(TOTAL_LAYERS).fill(0);
+        const compStart = new Array(TOTAL_LAYERS).fill(0);
+        const compEnd = new Array(TOTAL_LAYERS).fill(0);
+        let bgFree = 0;
+
+        for (let k = 0; k < TOTAL_LAYERS; k++) {
+          const enqueueAt = k <= prefetchDepth ? 0 : compStart[k - prefetchDepth];
+          const cStart = Math.max(bgFree, enqueueAt);
+          const cEnd = cStart + copyDur[k];
+          readyTime[k] = cEnd;
+          bgFree = cEnd + 1;
+
+          const isBuffered = (k > 0 && prefetchDepth >= 2 && enqueueAt < (k === 1 ? compStart[0] : compStart[k - 1]));
+          const color = (k === 2) ? 'var(--amber)' : (isBuffered ? 'var(--teal)' : 'var(--primary)');
+          const label = k === 2 ? '搬 L2(抖动)' : `搬 L${k}`;
+          box(cStart, copyDur[k], yTop, color, label);
+
+          const prevCompEnd = k === 0 ? 0 : compEnd[k - 1];
+          const nStart = Math.max(prevCompEnd, readyTime[k]);
+          if (nStart > prevCompEnd + 1) {
+            box(prevCompEnd, nStart - prevCompEnd - 1, yBot, 'var(--red)', k === 0 ? '等L0' : '干等');
+          }
+          compStart[k] = nStart;
+          compEnd[k] = nStart + compDur;
+          box(nStart, compDur - 1.5, yBot, 'var(--green)', `算 L${k}`, '#fff', k === currentLayer);
+          if (k === 0) link(readyTime[0], 'L0 就绪', 22);
+          if (k === 2) link(readyTime[2], nStart > prevCompEnd + 1 ? 'L2 晚到!' : 'L2 提前就绪', 36);
+        }
+
+        const totalT = Math.round(compEnd[TOTAL_LAYERS - 1]);
+        const l2Wait = Math.round(compStart[2] - compEnd[1]);
+        if (prefetchDepth === 1) {
+          noteEl.innerHTML = `<strong>D = 1（只提前 1 层）</strong>：算到 L1 才把 L2 放进队列，刚好撞上 L2 网络抖动，导致 NPU 算完 L1 后出现 <strong style="color:var(--red);">红色干等（+${l2Wait} 单位）</strong>！总耗时 ${totalT} 单位，且发了 8 次 GET。`;
+        } else if (prefetchDepth === 2) {
+          noteEl.innerHTML = `<strong>D = 2（提前 2 层，常用默认）</strong>：算 L0 前就已把 L0、L1、L2 一起放进后台队列，后台搬完 L1 立刻无缝提前开搬 L2（青色缓冲），<strong>完全吸收了 L2 的网络抖动，NPU 零干等！</strong>总耗时降到 ${totalT} 单位。`;
+        } else {
+          noteEl.innerHTML = `<strong>D = 4（提前 4 层）</strong>：L0~L4 一开始就已放行入队，同样实现 NPU 零干等（总耗时 ${totalT} 单位）；但在单层搬运模式下仍要发 8 次独立 GET，切到<strong>「逐层合并」</strong>才能把 D=4 的合并优势释放出来！`;
+        }
+      } else {
+        // Merged mode: eff = min(4, prefetchDepth)
+        const eff = effectiveMerge();
+        const groups = getMergedGroups(eff);
+        const compDur = 34;
+        const readyTime = new Array(TOTAL_LAYERS).fill(0);
+        const compStart = new Array(TOTAL_LAYERS).fill(0);
+        const compEnd = new Array(TOTAL_LAYERS).fill(0);
+        let bgFree = 0;
+
+        let nextGroupIdx = 0;
+        const submitEligible = (nowLayer, nowTime) => {
+          while (nextGroupIdx < groups.length) {
+            const g = groups[nextGroupIdx];
+            const tail = g[g.length - 1];
+            // A merged group is submitted once the sliding window [nowLayer .. nowLayer + D] covers it
+            if (tail <= nowLayer + prefetchDepth) {
+              // Fixed RPC/addr overhead (8) + per-layer transfer (6): 1L=14, 2L=20, 4L=32 (< 34 compute -> 0 stall!)
+              const dur = 8 + 6 * g.length;
+              const cStart = Math.max(bgFree, nowTime);
+              const cEnd = cStart + dur;
+              bgFree = cEnd + 2;
+              g.forEach(l => { readyTime[l] = cEnd; });
+              const label = g.length === 1 ? `搬 L${g[0]}` : `打包 L${g[0]}~L${g[g.length - 1]}`;
+              const color = g.length > 1 ? 'var(--teal)' : 'var(--primary)';
+              box(cStart, dur, yTop, color, label);
+              const yLabel = (nextGroupIdx % 2 === 0) ? 22 : 38;
+              link(cEnd, g.length > 1 ? `L${g[0]}~L${g[g.length - 1]} 就绪` : (g[0] === 0 ? 'L0 快启动' : ''), yLabel);
+              nextGroupIdx++;
+            } else {
+              break;
+            }
+          }
+        };
+
+        submitEligible(0, 0);
+        for (let k = 0; k < TOTAL_LAYERS; k++) {
+          const prevEnd = k === 0 ? 0 : compEnd[k - 1];
+          const nStart = Math.max(prevEnd, readyTime[k]);
+          if (nStart > prevEnd + 1) {
+            box(prevEnd, nStart - prevEnd - 1, yBot, 'var(--red)', k === 0 ? '等L0' : '等打包');
+          }
+          compStart[k] = nStart;
+          compEnd[k] = nStart + compDur;
+          box(nStart, compDur - 1.5, yBot, 'var(--green)', `算 L${k}`, '#fff', k === currentLayer);
+          submitEligible(k + 1, nStart);
+        }
+
+        const totalT = Math.round(compEnd[TOTAL_LAYERS - 1]);
+        const getCalls = groups.length;
+        if (eff === 1) {
+          noteEl.innerHTML = `<strong>D = 1 卡住了合并！</strong>虽然目标合并 4 层，但 <code>实际合并层数 = min(4, D) = 1</code>，退化成逐层单搬（共 <strong>${getCalls} 次 GET</strong>，总耗时 ${totalT} 单位）。点上面的 <strong>D = 2</strong> 或 <strong>D = 4</strong> 看变化！`;
+        } else if (eff === 2) {
+          noteEl.innerHTML = `<strong>D = 2 → 实际每 2 层打包</strong>：L0 单独快启动，后续每 2 层打包（L1~L2、L3~L4、L5~L6、L7），GET 次数从 8 次降到 <strong>${getCalls} 次</strong>，NPU 全程零干等（总耗时 ${totalT} 单位）。`;
+        } else {
+          noteEl.innerHTML = `<strong>D = 4 → 完整解锁 4 层合并（推荐）</strong>：L0 单独搬保住最快起步，随后 L1~L4 一次性打包搬完、L5~L7 一次性打包搬完——<strong>8 层仅需 ${getCalls} 次 GET</strong>，CPU 一次生成整组地址，NPU 全程零干等（总耗时 ${totalT} 单位）！`;
+        }
+      }
+
+      svg.innerHTML = `
+        <text x="10" y="${yTop + 27}" font-size="13.5" font-weight="700" fill="var(--text)">后台搬运</text>
+        <text x="10" y="${yBot + 27}" font-size="13.5" font-weight="700" fill="var(--text)">NPU 计算</text>
+        ${html}
+      `;
+    }
+
+    function renderPipeView() {
+      drawWindow();
+      drawPipe();
+    }
+    renderPipeView();
+
+    // =========================================================================
+    // VIEW 3: BENCHMARK BARS
+    // =========================================================================
+    const BENCH = {
+      '32': [
+        { name: '原本地逐块循环', ms: 2.200, color: 'var(--red)' },
+        { name: '逐层算完再拼接（4层）', ms: 0.598, color: 'var(--amber)' },
+        { name: '整组一次生成（4层）', ms: 0.121, color: 'var(--green)' },
+      ],
+      '512': [
+        { name: '原本地逐块循环', ms: 30.157, color: 'var(--red)' },
+        { name: '逐层算完再拼接（4层）', ms: 3.957, color: 'var(--amber)' },
+        { name: '整组一次生成（4层）', ms: 1.358, color: 'var(--green)' },
+      ],
+      '1536': [
+        { name: '原本地逐块循环', ms: 88.391, color: 'var(--red)' },
+        { name: '逐层算完再拼接（4层）', ms: 10.979, color: 'var(--amber)' },
+        { name: '整组一次生成（4层）', ms: 3.958, color: 'var(--green)' },
+      ]
+    };
+
+    function renderBench(n) {
+      document.querySelectorAll('.b-btn').forEach(b => b.classList.toggle('active', b.dataset.n === n));
+      const rows = BENCH[n];
+      const max = Math.max(...rows.map(r => r.ms));
+      document.getElementById('b-bars').innerHTML = rows.map(r => `
+        <div>
+          <div style="display:flex; justify-content:space-between; font-size:13.5px;">
+            <span>${r.name}</span>
+            <strong>${r.ms.toFixed(3)} ms</strong>
+          </div>
+          <div class="bar-bg">
+            <div class="bar-fg" style="width:${Math.max(4, (r.ms / max) * 100)}%; background:${r.color};"></div>
+          </div>
+        </div>
+      `).join('');
+    }
+    document.querySelectorAll('.b-btn').forEach(b => b.addEventListener('click', () => renderBench(b.dataset.n)));
+    renderBench('1536');
+  </script>
+</body>
+</html>

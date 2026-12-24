@@ -1,0 +1,738 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ETK Infer Visualizer · 推理系统交互式可视化导航</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --surface-2: #f1f5f9;
+      --border: #cbd5e1;
+      --border-soft: #e2e8f0;
+      --fg: #0f172a;
+      --muted: #475569;
+      --primary: #2563eb;
+      --primary-fg: #ffffff;
+      --primary-soft: rgba(37, 99, 235, 0.10);
+      --teal: #0d9488;
+      --teal-soft: rgba(13, 148, 136, 0.11);
+      --purple: #7c3aed;
+      --purple-soft: rgba(124, 58, 237, 0.11);
+      --shadow: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+      --shadow-hover: 0 8px 24px rgba(15, 23, 42, 0.09);
+    }
+
+    html.dark {
+      --bg: #0b1120;
+      --surface: #111c33;
+      --surface-2: #172440;
+      --border: #2a3a58;
+      --border-soft: #1e2c48;
+      --fg: #f1f5f9;
+      --muted: #94a3b8;
+      --primary: #3b82f6;
+      --primary-fg: #ffffff;
+      --primary-soft: rgba(59, 130, 246, 0.18);
+      --teal: #14b8a6;
+      --teal-soft: rgba(20, 184, 166, 0.18);
+      --purple: #a78bfa;
+      --purple-soft: rgba(167, 139, 250, 0.18);
+      --shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
+      --shadow-hover: 0 10px 28px rgba(0, 0, 0, 0.42);
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      line-height: 1.6;
+      min-height: 100vh;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+    }
+
+    .container {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 36px 22px 56px;
+      display: flex;
+      flex-direction: column;
+      gap: 24px;
+    }
+
+    /* Header */
+    .header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 16px;
+      padding-bottom: 22px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .title-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .title {
+      margin: 0;
+      font-size: 26px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .count-badge {
+      padding: 2px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      background: var(--primary-soft);
+      color: var(--primary);
+    }
+
+    .subtitle {
+      margin: 6px 0 0;
+      font-size: 14px;
+      color: var(--muted);
+      max-width: 720px;
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 13px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--fg);
+      font-size: 12.5px;
+      font-weight: 500;
+      text-decoration: none;
+      cursor: pointer;
+      transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+    }
+
+    .btn:hover {
+      border-color: var(--primary);
+      color: var(--primary);
+    }
+
+    /* Overview Strip */
+    .overview-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    .overview-card {
+      background: var(--surface);
+      border: 1px solid var(--border-soft);
+      border-radius: 11px;
+      padding: 14px 16px;
+      cursor: pointer;
+      text-align: left;
+      transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
+      box-shadow: var(--shadow);
+    }
+
+    .overview-card:hover {
+      border-color: var(--primary);
+      transform: translateY(-1px);
+    }
+
+    .overview-card[data-active="true"] {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 2px var(--primary-soft);
+    }
+
+    .overview-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 4px;
+    }
+
+    .overview-name {
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--fg);
+    }
+
+    .overview-count {
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 1px 8px;
+      border-radius: 999px;
+    }
+
+    .overview-desc {
+      font-size: 12px;
+      color: var(--muted);
+      margin: 0;
+    }
+
+    /* Toolbar */
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .filter-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .filter-btn {
+      padding: 6px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--fg);
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .filter-btn:hover {
+      border-color: var(--primary);
+    }
+
+    .filter-btn[data-active="true"] {
+      background: var(--primary);
+      color: var(--primary-fg);
+      border-color: var(--primary);
+    }
+
+    .search-box {
+      width: 100%;
+      max-width: 300px;
+    }
+
+    .search-input {
+      width: 100%;
+      padding: 7px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--fg);
+      font-size: 13px;
+      outline: none;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    .search-input::placeholder {
+      color: var(--muted);
+    }
+
+    .search-input:focus {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px var(--primary-soft);
+    }
+
+    /* Cards Grid */
+    .cards-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    .card {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 20px;
+      border-radius: 13px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: inherit;
+      text-decoration: none;
+      box-shadow: var(--shadow);
+      transition: border-color 0.18s ease, box-shadow 0.18s ease, transform 0.18s ease;
+    }
+
+    .card:hover {
+      border-color: var(--primary);
+      box-shadow: var(--shadow-hover);
+      transform: translateY(-2px);
+    }
+
+    .card-body {
+      display: flex;
+      flex-direction: column;
+      gap: 11px;
+    }
+
+    .card-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .module-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 600;
+    }
+
+    .mod-operators {
+      background: var(--primary-soft);
+      color: var(--primary);
+    }
+
+    .mod-kv_cache {
+      background: var(--teal-soft);
+      color: var(--teal);
+    }
+
+    .mod-kv_pool {
+      background: var(--purple-soft);
+      color: var(--purple);
+    }
+
+    .hw-badge {
+      padding: 2px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--border-soft);
+      background: var(--surface-2);
+      color: var(--muted);
+      font-size: 11.5px;
+    }
+
+    .card-title {
+      margin: 0;
+      font-size: 17px;
+      font-weight: 650;
+      line-height: 1.35;
+      transition: color 0.15s ease;
+    }
+
+    .card:hover .card-title {
+      color: var(--primary);
+    }
+
+    .card-subtitle {
+      margin: 2px 0 0;
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .card-meta {
+      font-size: 12px;
+      color: var(--primary);
+      background: var(--primary-soft);
+      padding: 4px 9px;
+      border-radius: 7px;
+      display: inline-block;
+      align-self: flex-start;
+    }
+
+    .card-desc {
+      margin: 0;
+      font-size: 13px;
+      color: var(--muted);
+      line-height: 1.65;
+    }
+
+    .tags {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .tag {
+      padding: 2px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--border-soft);
+      background: var(--bg);
+      color: var(--muted);
+      font-size: 11.5px;
+    }
+
+    .card-footer {
+      padding-top: 12px;
+      border-top: 1px solid var(--border-soft);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .card-path {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .card-cta {
+      font-weight: 600;
+      color: var(--primary);
+      white-space: nowrap;
+      transition: transform 0.15s ease;
+    }
+
+    .card:hover .card-cta {
+      transform: translateX(2px);
+    }
+
+    .empty-state {
+      display: none;
+      text-align: center;
+      padding: 48px 20px;
+      border-radius: 13px;
+      border: 1px dashed var(--border);
+      color: var(--muted);
+      font-size: 14px;
+    }
+
+    .empty-state.visible {
+      display: block;
+    }
+
+    /* Footer */
+    .footer {
+      margin-top: 8px;
+      padding-top: 18px;
+      border-top: 1px solid var(--border-soft);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .footer code {
+      background: var(--surface-2);
+      color: var(--fg);
+      padding: 1px 6px;
+      border-radius: 5px;
+      font-size: 11.5px;
+    }
+
+    @media (max-width: 820px) {
+      .overview-grid,
+      .cards-grid {
+        grid-template-columns: 1fr;
+      }
+      .search-box {
+        max-width: none;
+      }
+    }
+  </style>
+  <script>
+    (function () {
+      const saved = localStorage.getItem('etk-vis-theme');
+      const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+      if (saved === 'dark' || (!saved && prefersDark)) {
+        document.documentElement.classList.add('dark');
+      }
+    })();
+  </script>
+</head>
+<body>
+  <div class="container">
+    <!-- Header -->
+    <header class="header">
+      <div>
+        <div class="title-row">
+          <h1 class="title">ETK Infer Visualizer</h1>
+          <span id="total-badge" class="count-badge mono">0 个可视化</span>
+        </div>
+        <p class="subtitle">
+          面向昇腾 NPU / GPU 推理系统的交互式可视化导航站，汇总高性能融合算子流水、KV Cache 物理显存排布与 KV Pool 共享池逐层回填机制。
+        </p>
+      </div>
+      <div class="header-actions">
+        <a href="https://github.com/realliujiaxu/etk-infer-visualizer" target="_blank" rel="noopener noreferrer" class="btn">
+          GitHub 仓库
+        </a>
+        <button id="theme-toggle" class="btn" type="button">切换主题</button>
+      </div>
+    </header>
+
+    <!-- Module Overview Cards -->
+    <section id="overview-grid" class="overview-grid" aria-label="模块概览"></section>
+
+    <!-- Filter & Search -->
+    <section class="toolbar">
+      <div id="module-filters" class="filter-group"></div>
+      <div class="search-box">
+        <input id="search-input" class="search-input" type="search" placeholder="搜索名称、硬件平台、标签、关键词..." />
+      </div>
+    </section>
+
+    <!-- Cards -->
+    <main id="cards-grid" class="cards-grid"></main>
+
+    <!-- Empty -->
+    <div id="empty-state" class="empty-state">
+      未找到匹配的可视化页面，请尝试清除筛选或搜索条件。
+    </div>
+
+    <!-- Footer -->
+    <footer class="footer">
+      <span>
+        扩展方式：将独立可视化 HTML 放入 <code>operators/</code>、<code>kv_cache/</code> 或 <code>kv_pool/</code> 并在 <code>manifest.json</code> 注册，推送 <code>main</code> 分支即自动部署。
+      </span>
+      <span class="mono">GitHub Pages · Auto Deploy</span>
+    </footer>
+  </div>
+
+  <script>
+    const MODULE_INFO = {
+      operators: {
+        label: '算子流水线',
+        desc: 'NPU / GPU 融合算子多管线排程、核间调度与片上内存分区',
+        cls: 'mod-operators'
+      },
+      kv_cache: {
+        label: 'KV Cache 布局',
+        desc: '不同后端与布局格式下的物理显存排布、对齐与 Padding 对比',
+        cls: 'mod-kv_cache'
+      },
+      kv_pool: {
+        label: 'KV Pool 调度',
+        desc: '外部共享缓存池、逐层回填与计算/搬运错层重叠流水线',
+        cls: 'mod-kv_pool'
+      }
+    };
+
+    // Built-in fallback so opening via file:// works even when fetch() is blocked by browser CORS
+    const FALLBACK_VISUALIZERS = [
+      {
+        id: 'v41f_wv_o_proj',
+        name: 'v41f_wv_o_proj',
+        title: 'Wv 分组投影 + 在线 MX32 FP8 量化 + O-proj 融合算子',
+        module: '算子流水线',
+        moduleKey: 'operators',
+        file: './operators/v41f_wv_o_proj_pipeline.html',
+        hardware: 'Ascend 950',
+        meta: '__mix__(1, 2) · 32 AIC + 64 AIV · FP8 × FP8 → BF16',
+        tags: ['10 管线甘特图', 'UB→L1B / L1A 直通', 'Half-K Sync', '32-Core Ring', 'L1/UB 内存分区'],
+        description: '融合分组 Wv (8×4096→1024)、在线 MX32 FP8 量化与 O-proj (8192→5120)。提供 10 管线严格因果排程甘特图、UB→AIC 硬件直通 (asc_copy_ub2l1) 步进演示、32 核环形错位调度以及 L1 (512KB) / UB (256KB) 片上内存分区视图。',
+        updatedAt: '2026-12-21'
+      },
+      {
+        id: 'step5_kv_cache_layout',
+        name: 'Step 5 KV Cache Layout',
+        title: 'LBNHC (Ascend) vs BLNHC (vLLM) vs LBNHC (ROCm) 物理显存布局对比',
+        module: 'KV Cache 布局',
+        moduleKey: 'kv_cache',
+        file: './kv_cache/step5_kv_cache_layout.html',
+        hardware: 'Ascend / vLLM / ROCm',
+        meta: '92(+3 MTP) 层 · 23 DSA + 69/72 SWA · TP4 BF16 · block_size=32',
+        tags: ['三布局一键对比', 'MTP Padding 分析', '1×~32× 缩放平移', '全景 Minimap', '精确字节检查'],
+        description: '完整呈现 Step-5-Preview 真实规模（92 层及开启 MTP 后 92+3 层）在 LBNHC (Ascend)、BLNHC (vLLM) 与 LBNHC (ROCm) 下的物理字节排布与全组 Padding 差异，支持缩放拖拽、全景导航与关键边界一键聚焦。',
+        updatedAt: '2026-12-02'
+      },
+      {
+        id: 'ascend_store_mooncake_layerwise_restore',
+        name: 'AscendStore + Mooncake Layerwise Restore',
+        title: '外部 KV 共享池逐层回填（Layerwise Restore）与错层流水线图解',
+        module: 'KV Pool 调度',
+        moduleKey: 'kv_pool',
+        file: './kv_pool/ascend_store_mooncake_layerwise_restore.html',
+        hardware: 'Ascend NPU + Mooncake',
+        meta: 'CPU 搬运线程 · Mooncake 共享池 · NPU 计算流异步重叠',
+        tags: ['6 步交互流程', '错层流水线', '预取深度节流', '读租约锁', '地址预建优化'],
+        description: '交互式拆解历史 KV Cache 如何从 Mooncake 外部共享池逐层搬回昇腾 NPU HBM，包含 6 步端到端动画演示、边算边搬的错层重叠流水线、以及地址生成与提前预建优化对比，内置可点击术语词典。',
+        updatedAt: '2026-12-24'
+      }
+    ];
+
+    let allItems = [];
+    let activeModule = 'all';
+    let searchQuery = '';
+
+    function getModuleCls(moduleKey) {
+      return (MODULE_INFO[moduleKey] && MODULE_INFO[moduleKey].cls) || 'mod-operators';
+    }
+
+    function renderOverview() {
+      const container = document.getElementById('overview-grid');
+      const keys = Object.keys(MODULE_INFO);
+      container.innerHTML = keys.map(key => {
+        const info = MODULE_INFO[key];
+        const count = allItems.filter(item => item.moduleKey === key).length;
+        return `
+          <button type="button" class="overview-card" data-module="${key}" data-active="${activeModule === key}">
+            <div class="overview-head">
+              <span class="overview-name">${info.label}</span>
+              <span class="overview-count mono ${info.cls}">${count} 项</span>
+            </div>
+            <p class="overview-desc">${info.desc}</p>
+          </button>
+        `;
+      }).join('');
+
+      container.querySelectorAll('.overview-card').forEach(card => {
+        card.addEventListener('click', () => {
+          const mod = card.dataset.module;
+          activeModule = activeModule === mod ? 'all' : mod;
+          renderAll();
+        });
+      });
+    }
+
+    function renderFilters() {
+      const container = document.getElementById('module-filters');
+      const modules = [
+        { key: 'all', label: `全部 (${allItems.length})` },
+        ...Array.from(new Set(allItems.map(i => i.moduleKey))).map(key => ({
+          key,
+          label: `${(MODULE_INFO[key] && MODULE_INFO[key].label) || key} (${allItems.filter(i => i.moduleKey === key).length})`
+        }))
+      ];
+
+      container.innerHTML = modules.map(m => `
+        <button type="button" class="filter-btn" data-mod="${m.key}" data-active="${activeModule === m.key}">
+          ${m.label}
+        </button>
+      `).join('');
+
+      container.querySelectorAll('.filter-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          activeModule = btn.dataset.mod;
+          renderAll();
+        });
+      });
+    }
+
+    function renderCards() {
+      const q = searchQuery.trim().toLowerCase();
+      const filtered = allItems.filter(item => {
+        if (activeModule !== 'all' && item.moduleKey !== activeModule) return false;
+        if (!q) return true;
+        const hay = [
+          item.name,
+          item.title,
+          item.module,
+          item.hardware,
+          item.meta,
+          item.description,
+          item.file,
+          ...(item.tags || [])
+        ].join(' ').toLowerCase();
+        return hay.includes(q);
+      });
+
+      const moduleCount = new Set(allItems.map(i => i.moduleKey)).size;
+      document.getElementById('total-badge').textContent = `${allItems.length} 个可视化 · ${moduleCount} 个模块`;
+
+      const grid = document.getElementById('cards-grid');
+      const empty = document.getElementById('empty-state');
+
+      if (!filtered.length) {
+        grid.innerHTML = '';
+        empty.classList.add('visible');
+        return;
+      }
+
+      empty.classList.remove('visible');
+      grid.innerHTML = filtered.map(item => `
+        <a href="${item.file}" class="card">
+          <div class="card-body">
+            <div class="card-top">
+              <span class="module-pill ${getModuleCls(item.moduleKey)}">${item.module}</span>
+              <span class="hw-badge mono">${item.hardware}</span>
+            </div>
+
+            <div>
+              <h2 class="card-title mono">${item.name}</h2>
+              <p class="card-subtitle">${item.title}</p>
+            </div>
+
+            <div class="card-meta mono">${item.meta}</div>
+
+            <p class="card-desc">${item.description}</p>
+
+            <div class="tags">
+              ${(item.tags || []).map(tag => `<span class="tag mono">${tag}</span>`).join('')}
+            </div>
+          </div>
+
+          <div class="card-footer">
+            <span class="card-path mono">${item.file.replace('./', '')} · ${item.updatedAt}</span>
+            <span class="card-cta">打开可视化 →</span>
+          </div>
+        </a>
+      `).join('');
+    }
+
+    function renderAll() {
+      renderOverview();
+      renderFilters();
+      renderCards();
+    }
+
+    async function init() {
+      try {
+        const res = await fetch('./manifest.json', { cache: 'no-store' });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const data = await res.json();
+        allItems = Array.isArray(data.visualizers) ? data.visualizers : FALLBACK_VISUALIZERS;
+      } catch {
+        allItems = FALLBACK_VISUALIZERS;
+      }
+      renderAll();
+    }
+
+    document.getElementById('search-input').addEventListener('input', (e) => {
+      searchQuery = e.target.value;
+      renderCards();
+    });
+
+    const themeBtn = document.getElementById('theme-toggle');
+    function syncThemeLabel() {
+      themeBtn.textContent = document.documentElement.classList.contains('dark') ? '☀ 浅色模式' : '☾ 深色模式';
+    }
+    themeBtn.addEventListener('click', () => {
+      document.documentElement.classList.toggle('dark');
+      localStorage.setItem('etk-vis-theme', document.documentElement.classList.contains('dark') ? 'dark' : 'light');
+      syncThemeLabel();
+    });
+    syncThemeLabel();
+
+    init();
+  </script>
+</body>
+</html>
