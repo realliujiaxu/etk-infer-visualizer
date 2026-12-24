@@ -1,0 +1,742 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hybrid 模型的 Prefix Cache · ETK Infer Visualizer</title>
+<script>
+  try {
+    const saved = localStorage.getItem('etk-vis-theme');
+    if (saved === 'dark' || (!saved && matchMedia('(prefers-color-scheme: dark)').matches))
+      document.documentElement.dataset.theme = 'dark';
+  } catch {}
+</script>
+<style>
+:root {
+  color-scheme:light;
+  --bg:#f5f7fb; --paper:#fff; --soft:#f1f5fa; --ink:#14243f; --sub:#526581;
+  --line:#dce4ef; --wire:#b7c6da; --blue:#225bd8; --green:#00796e; --purple:#7346bf;
+  --gold:#a15c05; --red:#bd413c; --nav:rgba(245,247,251,.96);
+  --mono:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;
+}
+[data-theme=dark] {
+  color-scheme:dark;
+  --bg:#0c1320; --paper:#141f30; --soft:#1d2a40; --ink:#e7efff; --sub:#adbed6;
+  --line:#2b3d58; --wire:#4b6080; --blue:#92b8ff; --green:#5cdbce; --purple:#c7aaff;
+  --gold:#fac171; --red:#ff9b95; --nav:rgba(12,19,32,.96);
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.7 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}
+.wrap{max-width:1236px;margin:auto;padding:0 28px}
+a{color:var(--blue);text-decoration:none}
+a:hover{text-decoration:underline}
+button,select,input{font:inherit;color:inherit;accent-color:var(--blue)}
+button,select{cursor:pointer;border:1px solid var(--line);border-radius:8px;background:var(--paper);font-size:14px;font-weight:550;padding:7px 13px;line-height:1.45}
+button:hover:not(:disabled),select:hover{border-color:var(--blue);color:var(--blue)}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:3px solid var(--blue);outline-offset:3px}
+svg{display:inline-block;width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;vertical-align:middle;flex:none}
+code,.mono,.axis,.value,.num,.cell,.qblock,.tape{font-family:var(--mono);font-variant-numeric:tabular-nums}
+code{overflow-wrap:anywhere;font-size:.91em}
+h1,h2,h3,p,ul{margin:0}
+h1,h2,h3{line-height:1.4;letter-spacing:-.03em}
+h1{font-size:clamp(26px,3vw,35px);font-weight:730}
+h2{font-size:clamp(21px,2.3vw,26px)}
+h3{font-size:17px}
+p{color:var(--sub)}
+strong,b{font-weight:650}
+p strong{color:var(--ink)}
+small,.small{font-size:13px;color:var(--sub)}
+.between,.row,.tools,.source,.switch,.top,.cap{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.between,.top,.cap{justify-content:space-between}
+.top{padding:19px 0;font-size:13px;color:var(--sub)}
+.top a,.top button{color:inherit;font-weight:550}
+.top button,.tools a{background:none;border:0;padding:5px;font-size:13px}
+.brand{display:inline-flex;align-items:center;gap:8px;color:var(--ink)!important;font-size:15px;letter-spacing:-.25px}
+.brand svg{width:25px;height:25px;color:var(--blue)}
+.crumb{font-size:15px;opacity:.5}
+.intro{padding:16px 0 19px}
+.intro .row{gap:16px}
+.intro p{margin-top:10px}
+.config{color:var(--blue);background:color-mix(in srgb,var(--blue) 7%,var(--paper));border:1px solid color-mix(in srgb,var(--blue) 22%,var(--paper));border-radius:7px;padding:5px 10px;font:600 13px/1.45 var(--mono);overflow-wrap:anywhere}
+nav{position:sticky;top:0;background:var(--nav);backdrop-filter:blur(12px);z-index:5;border-bottom:1px solid var(--line)}
+nav .wrap{display:flex;overflow:auto;gap:clamp(22px,3.6vw,54px);scrollbar-width:none}
+nav a{display:flex;align-items:center;gap:8px;font-weight:600;font-size:14px;padding:13px 0;white-space:nowrap;color:var(--sub);border-bottom:3px solid transparent}
+nav a:hover,nav [aria-current]{color:var(--blue);text-decoration:none;border-color:var(--blue)}
+nav .num{font-size:12px;opacity:.78}
+main{padding-bottom:28px}
+section{scroll-margin-top:74px;margin-top:48px}
+#overview{margin-top:24px}
+.title{display:flex;align-items:baseline;gap:14px;margin-bottom:8px}
+.title .num{font-size:19px;font-weight:700;color:var(--blue)}
+.lead{margin-bottom:17px;max-width:1000px}
+.surface{border:1px solid var(--line);border-radius:16px;background:var(--paper);box-shadow:0 3px 10px #24385606,0 1px 3px #24385605;overflow:hidden}
+.pad{padding:23px 26px}
+.cap{padding:17px 24px;border-bottom:1px solid var(--line)}
+.cap .row{gap:18px}
+.stage{display:grid;grid-template-columns:minmax(0,1fr) 290px}
+.stage>div{min-width:0}
+.chart{padding:22px 25px 18px}
+.panel{padding:23px 24px;background:color-mix(in srgb,var(--blue) 4%,var(--paper));border-left:1px solid var(--line)}
+.panel .value{font-weight:700;font-size:34px;letter-spacing:-1.6px;line-height:1.4}
+.panel .row{gap:9px;align-items:baseline}
+.panel .value span{font-size:15px;letter-spacing:0}
+.panel .result{margin:4px 0 11px;font-size:14px;font-weight:600}
+.panel p{font-size:14px}
+.ok{color:var(--green)}
+.warn{color:var(--gold)}
+.checks{display:grid;gap:12px;margin-top:15px;padding-top:16px;border-top:1px solid var(--line);font-size:14px}
+.checks b{color:var(--tone)}
+.checks small{display:block;margin-left:23px}
+.checks svg{margin-right:5px}
+.full{--tone:var(--blue);--fill:#326de1}
+.kda{--tone:var(--green);--fill:#098b80}
+.swa{--tone:var(--purple);--fill:#8555cc}
+.axis,.track{display:grid;grid-template-columns:155px repeat(var(--n),minmax(0,1fr));gap:6px;align-items:center}
+.axis{font-size:13px;color:var(--sub);text-align:center}
+.axis>span:first-child{text-align:left;font:13px/1.45 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}
+.axis button{padding:5px 0;background:none;border-color:transparent;color:var(--sub);font:600 14px/1.4 var(--mono)}
+.axis button[aria-pressed=true]{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.track{margin-top:16px}
+.track label{color:var(--tone);font-weight:650;font-size:15px;line-height:1.4}
+.track label small{display:block;font-size:12px;margin-top:3px;font-weight:450}
+.cell{height:52px;min-width:0;padding:0;border:1px dashed var(--line);border-radius:8px;background:var(--soft);color:var(--wire);display:grid;place-items:center;position:relative;font-size:13px}
+.cell svg{height:26px;width:32px;max-width:80%;stroke-width:1.6}
+.cell.saved,.qblock{color:var(--tone);background:color-mix(in srgb,var(--tone) 11%,var(--paper));border:1px solid color-mix(in srgb,var(--tone) 31%,var(--paper))}
+.cell.used{background:var(--fill);border-color:var(--fill);color:white}
+.cell.missing{background:color-mix(in srgb,var(--red) 7%,var(--paper));color:var(--red);border:1.5px dashed var(--red)}
+.cell.pinned{background:repeating-linear-gradient(-45deg,transparent 0 5px,color-mix(in srgb,var(--green) 12%,transparent) 5px 9px);color:var(--green);border-color:var(--green)}
+.cell.selected:after{content:"";position:absolute;inset:-4px;border:1.5px solid var(--ink);border-radius:11px;pointer-events:none}
+button.cell:hover:not(:disabled){border-color:var(--ink);color:var(--ink);filter:brightness(.95)}
+button.cell.used:hover:not(:disabled){color:white}
+.legend{display:flex;gap:10px 20px;flex-wrap:wrap;align-items:center;margin-top:22px;color:var(--sub);font-size:12px}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.legend i{width:15px;height:12px;border-radius:3px;background:var(--soft);border:1px dashed var(--wire)}
+.legend i.solid{background:#617a9f;border:1px solid #617a9f}
+.legend i.fade{background:color-mix(in srgb,var(--blue) 12%,var(--paper));border:1px solid var(--wire)}
+.legend i.miss{border-color:var(--red);color:var(--red)}
+.note{display:flex;align-items:baseline;gap:12px;border-top:1px solid var(--line);padding:15px 24px;font-size:14px;color:var(--sub)}
+.note b{color:var(--blue);flex:none}
+.source{font-size:12px;margin-top:11px;color:var(--sub);gap:6px 17px}
+.source a{color:inherit}
+.source a::after{content:" ↗";color:var(--blue)}
+.switch{gap:3px;border:1px solid var(--line);padding:3px;background:var(--soft);border-radius:10px;width:fit-content}
+.switch button{border:0;background:none;color:var(--sub);padding:6px 13px;border-radius:7px;font-size:13px}
+.switch [aria-pressed=true]{background:var(--paper);color:var(--blue);box-shadow:0 1px 4px #0b20431c}
+.compact .cell{height:38px}
+.compact .track{margin-top:11px}
+.compact .axis,.compact .track{grid-template-columns:120px repeat(var(--n),minmax(0,1fr))}
+.compact .track label{font-size:14px}
+.compact .axis>span{padding:3px 0}
+.caption{margin-top:15px;font-size:14px}
+.split{display:grid;grid-template-columns:1fr 1fr;gap:28px}
+.split p{font-size:14px;margin-top:7px}
+.subsection{border-top:1px solid var(--line);padding:20px 25px}
+.action{display:inline-block;margin-top:9px;color:var(--blue);font-size:13px;font-weight:550;white-space:nowrap}
+</style>
+<style>
+.execution{padding:25px 26px 21px;background-image:radial-gradient(var(--line) .8px, transparent .9px);background-size:16px 16px}
+.rail{position:relative;display:flex;gap:5px;align-items:stretch;padding:0;margin:34px 0 54px}
+.rail>div{flex:var(--len);display:grid;place-items:center;background:color-mix(in srgb,var(--green) 10%,var(--paper));border:1px solid color-mix(in srgb,var(--green) 40%,var(--paper));border-radius:8px;height:54px;color:var(--green);font-size:14px;font-weight:600}
+.rail .marker{position:absolute;top:-28px;color:var(--ink);font:600 13px var(--mono);transform:translateX(-50%)}
+.marker:before{content:"";position:absolute;left:50%;top:18px;height:71px;border-left:2px dashed var(--green)}
+.marker:after{content:"";position:absolute;left:50%;top:86px;width:8px;height:8px;background:var(--green);border-radius:50%;transform:translateX(-43%)}
+.rail .out{position:absolute;top:68px;transform:translateX(-50%);font:600 13px var(--mono);color:var(--green)}
+.rail .start{position:absolute;top:-28px;left:0;font:13px var(--mono);color:var(--sub)}
+.rail .end{position:absolute;top:-28px;right:0;font:13px var(--mono);color:var(--sub)}
+.rail .mark-end{right:0;position:absolute;top:68px;font:600 13px var(--mono);color:var(--green)}
+.rail .mark-end:before{content:"";position:absolute;right:0;bottom:20px;border-right:2px solid var(--green);height:27px}
+#paths{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+#paths article{container-type:inline-size;background:var(--paper);border:1px solid var(--line);padding:18px 21px;border-radius:12px}
+#paths p{font-size:14px}
+@container (max-width:420px){
+  .rail .out{transform:translateX(-124%);font-size:12px}
+  .rail .marker,.rail .end,.rail .start,.rail .mark-end{font-size:12px}
+  .rail .marker{padding-right:12px}
+  .rail .marker:before,.rail .marker:after{left:50%}
+}
+#map .cell{cursor:pointer}
+#map .cell:hover{box-shadow:inset 0 0 0 1px var(--ink)}
+.steps{display:grid;grid-template-columns:repeat(4,1fr);margin-bottom:20px;gap:7px}
+.steps button{color:var(--sub);padding:11px 8px;font-size:14px}
+.steps button[aria-pressed=true]{background:color-mix(in srgb,var(--blue) 7%,var(--paper));border-color:var(--blue);color:var(--blue)}
+.steps .num{margin-right:9px;opacity:.74}
+.emphasis{color:var(--blue)}
+.summary{padding:16px 20px;border-radius:10px;background:var(--soft);margin-top:19px;display:flex;align-items:center;gap:22px}
+.summary strong{flex:none;font-size:19px;letter-spacing:-.4px}
+.summary p{font-size:14px}
+.trace{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;font-size:13px;align-items:center;text-align:center}
+.trace>span{background:var(--soft);border-radius:6px;padding:6px 0;font:600 14px/1.5 var(--mono)}
+.trace .cut{color:var(--gold);background:color-mix(in srgb,var(--gold) 10%,var(--paper))}
+.trace .match{color:var(--green);background:color-mix(in srgb,var(--green) 10%,var(--paper))}
+.trace b{font-weight:500;color:var(--sub)}
+.trace .num{font-size:13px}
+#matrix .cell{height:42px}
+#matrix .cell[aria-pressed=false]{border-color:var(--wire);color:var(--sub)}
+#matrix .cell[aria-pressed=false]:hover{border-color:var(--blue);color:var(--blue)}
+#matrix .cell[aria-pressed=false].missing{border-color:var(--red);color:var(--red)}
+#job{font-size:14px}
+.metrics{display:flex;flex-wrap:wrap;gap:12px 20px;margin-top:12px;font-size:13px;color:var(--sub)}
+.metrics b{color:var(--tone)}
+.flow{display:flex;align-items:stretch;gap:10px;flex-wrap:wrap}
+.flow>div{flex:1;min-width:120px;background:var(--soft);border-radius:9px;padding:12px 15px}
+.flow b{display:block;font:600 17px/1.55 var(--mono);margin-top:2px}
+.flow>div.on{background:color-mix(in srgb,var(--green) 9%,var(--paper));color:var(--green)}
+.queue{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:16px 0}
+.qblock{border-radius:6px;font-size:13px;min-width:62px;flex:1;text-align:center;padding:9px 5px;font-weight:600}
+.qblock.gone{background:var(--soft);border:1px dashed var(--wire);color:var(--sub);text-decoration:line-through;opacity:.72}
+.range{display:flex;align-items:center;flex-wrap:wrap;gap:8px;font-size:13px;color:var(--sub)}
+.range output{font-weight:600;color:var(--ink)}
+.selectors{display:flex;flex-wrap:wrap;gap:12px 25px;margin-bottom:18px}
+.selectors label{display:flex;align-items:center;gap:10px;font-weight:600;font-size:14px;color:var(--tone)}
+select{padding-right:24px;font:14px var(--mono)}
+.ruler{display:grid;grid-template-columns:119px 1fr;align-items:center;gap:12px;font-size:14px;color:var(--tone);font-weight:600;margin:12px 0}
+.tape{display:flex;height:34px;gap:2px}
+.tape>div{flex:1;background:color-mix(in srgb,var(--tone) 12%,var(--paper));border:1px solid color-mix(in srgb,var(--tone) 35%,var(--paper));border-radius:5px;display:grid;place-items:center;font-size:12px;min-width:0}
+.tape>div.beyond{border-style:dashed;color:var(--sub);background:transparent}
+footer{font-size:13px;color:var(--sub);padding:24px 0 38px;border-top:1px solid var(--line)}
+@media(max-width:1000px){
+  .stage{grid-template-columns:1fr}
+  .panel{border-left:0;border-top:1px solid var(--line);display:grid;grid-template-columns:1fr 1.15fr;align-items:center;gap:20px;padding:17px 25px}
+  .checks{margin:0;padding:0 0 0 20px;border:0;border-left:1px solid var(--line);gap:5px}
+  .checks small{display:inline;margin-left:8px}
+  .cell{height:46px}
+}
+@media(max-width:740px){
+  .wrap{padding-inline:15px}
+  .top{padding:12px 0}
+  .intro{padding:12px 0 14px}
+  .intro .row{gap:9px}
+  .tools span,.top .crumb,.crumb+span,.wide{display:none}
+  .intro p,.lead,body{font-size:14px}
+  .switch{display:grid;grid-auto-flow:column;width:100%}
+  .switch button{font-size:12px;padding:7px 3px}
+  .config{font-size:12px}
+  nav a{padding:11px 0;font-size:13px}
+  section{margin-top:35px}
+  #overview{margin-top:16px}
+  .surface{border-radius:12px}
+  .chart,.pad,.cap,.subsection,.execution,.note,.panel{padding:15px}
+  .panel,.split,#paths{grid-template-columns:1fr;gap:13px}
+  .panel .value{font-size:27px}
+  .panel .result{display:inline;margin-left:8px}
+  .panel>div>.row{display:inline-flex}
+  .checks{border:0;padding:0}
+  .axis,.track,.compact .axis,.compact .track{grid-template-columns:74px repeat(var(--n),minmax(0,1fr));gap:3px}
+  .compact .axis,.compact .track{grid-template-columns:50px repeat(var(--n),minmax(0,1fr))}
+  .axis button,.axis,.axis>span:first-child{font-size:11px}
+  .axis button{min-height:32px}
+  .track label,.compact .track label{font-size:12px}
+  .track label small{font-size:10px}
+  .cell,.compact .cell,#matrix .cell{height:35px;border-radius:5px;font-size:11px}
+  .cell.selected:after{inset:-2px;border-radius:6px}
+  .legend{gap:6px 12px;font-size:11px;margin-top:16px}
+  .summary,.note{display:block}
+  .summary{padding:12px 14px}
+  .summary strong{font-size:16px}
+  .summary p,.note b{display:block;margin-top:4px}
+  .steps{grid-template-columns:1fr 1fr;gap:6px;margin-bottom:14px}
+  .steps button{padding:8px 2px;font-size:13px}
+  #paths article{padding:13px}
+  .trace{font-size:12px;gap:4px}
+  .trace>span{font-size:13px}
+  .flow{gap:6px}
+  #lifecycle{display:grid;grid-template-columns:1fr 1fr}
+  .flow>div{min-width:90px;padding:10px 8px}
+  .flow small{font-size:11px}
+  .flow b{font-size:14px}
+  .ruler{grid-template-columns:66px 1fr;gap:4px;font-size:12px}
+  .tape>div{font-size:10px;overflow:hidden}
+  .tape>div:nth-last-child(n+9),.tape>div:nth-last-child(n+9)~div{font-size:0}
+  .selectors{gap:10px}
+  .selectors label{flex:1;min-width:80px;display:grid;gap:4px}
+  select{width:100%;padding:8px}
+}
+@media(max-width:400px){
+  .axis,.axis button,.axis>span:first-child{font-size:10px}
+  .chart,.pad,.subsection{padding-inline:11px}
+  .compact .axis,.compact .track{gap:2px}
+  .compact .cell{font-size:10px}
+  .switch button{font-size:11px}
+  .ruler{font-size:11px}
+  .tape>div{font-size:9px}
+}
+@media(prefers-reduced-motion:no-preference){
+  html{scroll-behavior:smooth}
+  .cell,.qblock,button{transition:background-color .18s,border-color .18s,color .18s}
+}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute;width:0;height:0" aria-hidden="true">
+  <defs>
+    <symbol id="logo" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5z" fill="currentColor" fill-opacity=".16"/><path d="m2 12 10 5 10-5M2 17l10 5 10-5"/></symbol>
+    <symbol id="night" viewBox="0 0 24 24"><path d="M21 14a9 9 0 0 1-11-11 9.3 9.3 0 1 0 11 11Z"/></symbol>
+    <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></symbol>
+    <symbol id="ok" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></symbol>
+    <symbol id="miss" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m0-6-6 6"/></symbol>
+    <symbol id="full" viewBox="0 0 32 26"><rect x="3" y="4" width="11" height="18" rx="2"/><rect x="18" y="4" width="11" height="18" rx="2"/><path d="M7 9h3m-3 4h3m-3 4h3m12-8h3m-3 4h3m-3 4h3"/></symbol>
+    <symbol id="kda" viewBox="0 0 32 26"><path d="M6 4H3v18h3m20-18h3v18h-3"/><path stroke-width="3.5" d="M10 7h.1M16 7h.1M22 7h.1M10 13h.1M16 13h.1M22 13h.1M10 19h.1M16 19h.1M22 19h.1"/></symbol>
+    <symbol id="swa" viewBox="0 0 32 26"><rect x="2" y="5" width="28" height="16" rx="3"/><path d="M8 10v6m5-6v6m6-6v6m5-6v6"/></symbol>
+  </defs>
+</svg>
+<header class="wrap">
+  <div class="top">
+    <div class="row">
+      <a class="brand" href="../index.html"><svg><use href="#logo"/></svg>ETK Infer Visualizer</a>
+      <span class="crumb">/</span><span>KV Cache</span>
+    </div>
+    <div class="tools">
+      <a href="../index.html">← 返回首页</a>
+      <button id="theme" aria-label="切换深浅色主题"></button>
+    </div>
+  </div>
+  <div class="intro">
+    <div class="row"><h1>Hybrid 模型的 Prefix Cache</h1><code class="config">prefix_cache_retention_interval=0</code></div>
+    <p>Full Attention 保存完整历史，KDA 保存边界状态，SWA（滑动窗口注意力）保存局部 KV。只有三组都能从同一位置恢复，新请求才能跳过这段前缀。</p>
+  </div>
+</header>
+<nav aria-label="章节"><div class="wrap">
+  <a href="#overview" aria-current="location"><svg><use href="#logo"/></svg>缓存总览</a>
+  <a href="#write"><span class="num">01</span>写入位置</a>
+  <a href="#state"><span class="num">02</span>KDA 中间状态</a>
+  <a href="#hit"><span class="num">03</span>联合命中</a>
+  <a href="#evict"><span class="num">04</span>释放与淘汰</a>
+  <a href="#sizes"><span class="num">05</span>Block Size</a>
+</div></nav>
+<main class="wrap">
+<section id="overview" aria-label="缓存总览">
+  <div class="surface">
+    <div class="cap"><h3>三种 Attention 分别缓存什么？</h3>
+      <div class="switch" id="scenario" aria-label="新请求的类型">
+        <button>重发相同 Prompt</button><button>追加新内容</button><button>共享前 64 个</button>
+      </div>
+    </div>
+    <div class="stage">
+      <div class="chart">
+        <div class="between small"><span>已完成 Prefill · 128 tokens</span><span class="mono">Block = 16 &nbsp; W = 32</span></div>
+        <div id="map" style="margin-top:17px"></div>
+        <div class="legend"><span><i class="solid"></i>恢复所需</span><span><i class="fade"></i>已缓存，未选用</span><span><i></i>未缓存</span><span><i class="miss"></i>缺失</span></div>
+        <p class="caption" id="mapHelp">点击任意一列检查恢复条件。窗口 W 包含当前 token，SWA 需读取之前的 W − 1 个 token。</p>
+      </div>
+      <div class="panel" id="inspect" aria-live="polite"></div>
+    </div>
+    <div class="note"><b>保留策略</b><span><code>0</code> 表示按可复用的位置保留。Full 登记所有满足对齐条件的完整块。KDA 和 SWA 重点保留重发、续写和已发现的分叉点所需的数据。三组共用一个物理 BlockPool，各自维护块表，按 <code>(前缀哈希, group_id)</code> 查找。</span></div>
+  </div>
+  <div class="source" data-src="config,groups,hash"></div>
+</section>
+
+<section id="write">
+  <div class="title"><span class="num">01</span><h2>哪些位置会写入 Prefix Cache？</h2></div>
+  <p class="lead">同一个 128 token 的 Prompt，有两个值得保存的边界。重发需要留出最后一个 token 计算 logits，追加内容时则可复用整个 Prompt。</p>
+  <div class="surface">
+    <div class="pad">
+      <div id="events" class="steps" aria-label="选择写入阶段">
+        <button><span class="num">1</span>重发边界</button><button><span class="num">2</span>Prompt 末尾</button>
+        <button><span class="num">3</span>Decode 到 168</button><button><span class="num">4</span>释放请求</button>
+      </div>
+      <div class="between"><h3 id="eventTitle"></h3><small>实色为新增登记，斜纹为暂留状态</small></div>
+      <div class="compact" id="writes" style="margin-top:14px"></div>
+      <div class="summary" id="eventInfo" aria-live="polite"></div>
+    </div>
+    <div class="subsection split">
+      <div><h3>调度时登记，执行时写数据</h3><p><code>allocate_slots()</code> 分配块并为可提交的前缀登记哈希。Worker 在 forward 中写入 KV 和状态。同一步新登记的 KDA 状态尚未写好，其他请求要等下一步才能读取。未确认的草稿 token 不参与提交。</p><a href="#state" class="action" data-path="0">查看 S112 的两种保存方式 →</a></div>
+      <div><h3>分叉点可以后来补齐</h3><p>请求 A 跑完后，B 只与 A 共享前 64 个 token。Full 命中 64，KDA 和 SWA 都缺数据。B 从头重算，在 64 停一次，登记 <strong>S64</strong> 和结束于 <strong>48、64</strong> 的窗口块。随后请求 C 就能复用 64。</p><a href="#state" class="action" data-path="1">查看 S64 的计算过程 →</a></div>
+    </div>
+  </div>
+  <div class="source" data-src="write,bounds,mask,decode"></div>
+</section>
+
+<section id="state">
+  <div class="title"><span class="num">02</span><h2>KDA 如何获得中间状态？</h2></div>
+  <p class="lead">KDA（Kimi Delta Attention）用 <code>MambaManager</code> 管理卷积历史和递归状态。S112 表示处理完 112 个 token 后的快照。仅凭 S128 无法恢复 S112，必须在计算经过 112 时保存它。</p>
+  <div class="surface">
+    <div class="cap">
+      <h3 id="pathTitle"></h3>
+      <div id="target" class="switch"><button>重发边界 112</button><button>分叉点 64</button></div>
+    </div>
+    <div class="execution"><div id="paths"></div></div>
+    <div class="note"><b>导出条件</b><span id="alignNote"></span></div>
+  </div>
+  <div class="source" data-src="split,export,kernel"></div>
+</section>
+
+<section id="hit">
+  <div class="title"><span class="num">03</span><h2>新请求最终能跳过多少 token？</h2></div>
+  <p class="lead">先从左到右找连续的 Full KV，再向左找 KDA 快照和完整的 SWA 窗口。每当候选位置缩短，重新核对其他组，直到位置不再变化。Full 在更短的位置仍成立，只需截短结果。以下三组按 Full、KDA、SWA 的顺序查询。</p>
+  <div class="surface">
+    <div class="cap"><h3>模拟缓存缺失</h3>
+      <div id="cases" class="switch"><button>分叉点回退</button><button>多轮续写</button><button>无共同位置</button></div>
+    </div>
+    <div class="pad">
+      <div class="between">
+        <p id="job"></p>
+        <button id="restore">↺ 重置本例</button>
+      </div>
+      <div id="matrix" class="compact" style="margin-top:14px"></div>
+      <div class="between caption"><span>点击任一格移除或补回缓存，深色标出最终读取的块。</span><small>＋ 可补回　✓ 已登记</small></div>
+      <div class="metrics" id="individual"></div>
+    </div>
+    <div class="subsection">
+      <div class="trace" id="trace"></div>
+      <div class="summary" id="joint" aria-live="polite"></div>
+    </div>
+  </div>
+  <div class="source" data-src="hit,full,kda,swa"></div>
+</section>
+
+<section id="evict">
+  <div class="title"><span class="num">04</span><h2>什么时候释放，什么时候淘汰？</h2></div>
+  <p class="lead">释放请求持有的引用后，带哈希的空闲块仍可被其他请求命中。通常要等到分配器取走这个块、移除旧的哈希映射，缓存才真正失效。</p>
+  <div class="surface">
+    <div class="cap">
+      <h3>SWA 块 [80, 96) 的生命周期</h3>
+      <div id="life" class="switch"><button>窗口内</button><button>滑出窗口</button><button>再次命中</button><button>重新分配</button></div>
+    </div>
+    <div class="pad">
+      <div id="lifecycle" class="flow"></div>
+      <p id="lifeNote" class="caption" aria-live="polite"></p>
+    </div>
+    <div class="subsection split">
+      <div><h3>每轮分配前清理旧块</h3><p>以已完成且确认的 token 数 T 为准。Full 通常一直持有历史 KV。SWA 可释放前 <code>⌊max(0, T − W + 1) / B⌋</code> 块。KDA 在不再需要旧状态时释放它，并保护仍需复制的状态与最新 Decode 恢复点。块表中的空位用 <code>null_block</code> 占位。</p></div>
+      <div><h3>请求结束或被抢占</h3><p>请求交还其余引用。引用为零时，无哈希的块优先复用，部分被后续轮次取代的空闲 KDA 快照会被降级，排在普通缓存前，普通缓存按 LRU 顺序复用。其他请求仍在使用的块不能被分配器取走；尚有写操作时可能延迟归还。</p></div>
+    </div>
+    <div class="subsection">
+      <div class="between">
+        <h3>Hybrid 优化 · 跨组按结束位置从后往前释放</h3>
+        <label class="range">取走 <input id="pressure" type="range" min="0" max="11" value="3"><output id="taken"></output> 块</label>
+      </div>
+      <p class="caption">假设算到 128 时三张表一起归还下列块，独立导出的 S112 仍在池中且未参与本轮淘汰。仅展示本次归还的普通缓存，队头在左。拖动滑杆模拟后续分配。</p>
+      <div class="queue" id="queue"></div>
+      <div class="between"><small>F = Full KV　 K = KDA 状态　 W = SWA KV　 数字为结束位置</small><small>删除线表示已淘汰</small></div>
+      <div class="summary" id="evictNote" aria-live="polite"></div>
+    </div>
+    <div class="note"><b>优化边界</b><span>合并排序保留块在原表中的位置，优先让较长前缀的尾块被复用。它只影响这一批的入队顺序。先前已滑出的块可能更早入队，同一位置的三组也可以单独淘汰。</span></div>
+  </div>
+  <div class="source" data-src="skip,free,order,pool"></div>
+</section>
+
+<section id="sizes">
+  <div class="title"><span class="num">05</span><h2>三组的 Block Size 不同时怎么对齐？</h2></div>
+  <p class="lead">本节单独改变物理块大小。假设三组都参与缓存，哈希粒度默认为块大小的最大公约数（GCD），调度粒度为最小公倍数（LCM），未开启 DCP。先看新请求允许复用的前 448 个 token 最多能对齐到哪里。</p>
+  <div class="surface">
+    <div class="cap">
+      <h3>对齐粒度计算器</h3>
+      <div id="presets" class="switch"><button>等大块</button><button>细粒度命中</button><button>SWA 限制</button></div>
+    </div>
+    <div class="pad">
+      <div class="selectors" id="selectors"></div>
+      <div class="flow" id="alignment"></div>
+      <div class="between caption"><span>各组物理块的结束位置</span><small>共 512 tokens · 虚线为对齐上限以外的部分</small></div>
+      <div id="rulers"></div>
+      <div class="summary" id="limit" aria-live="polite"></div>
+    </div>
+    <div class="note"><b>实际命中</b><span>对齐只给出候选上限，仍需按第 03 节逐组验证。支持块内命中时，只有已导出的精确 KDA 状态可用。<code>enable_mamba_shared_prefix_checkpoint</code> 默认关闭，额外登记块内分叉点需要开启此选项并满足细粒度条件。</span></div>
+  </div>
+  <div class="source" data-src="sizes,partial,partialtest"></div>
+</section>
+</main>
+<footer class="wrap">
+  <div class="between">
+    <span>vLLM V1 · <a href="https://github.com/vllm-project/vllm/commit/07cfa58557b590f5310e58387ff523ba1d1e12ba" target="_blank" rel="noopener">07cfa58557 ↗</a>　单机本地前缀缓存示意，未启用投机解码或外部 KV Connector。</span>
+    <a href="#overview">回到总览 ↑</a>
+  </div>
+</footer>
+
+<script>
+const $ = id => document.getElementById(id);
+const svg = id => `<svg aria-hidden="true"><use href="#${id}"/></svg>`;
+const groups = ['full','kda','swa'];
+const labels = ['Full','KDA','SWA'];
+const names = ['Full Attention','KDA','SWA'];
+const payloads = ['全部历史 KV','卷积 + 递归状态','滑动窗口 KV'];
+const range = (end, step=16) => Array.from({length:Math.floor(end/step)}, (_,i)=>(i+1)*step);
+const cache = (end, kda, swa) => [range(end), kda, swa].map(row=>new Set(row));
+const promptCache = cache(128,[112,128],[96,112,128]);
+const need = end => [range(end), end?[end]:[], range(end).slice(-2)];
+const covers = (row, positions) => positions.every(x=>row.has(x));
+
+function select(id, index) {
+  [...$(id).children].forEach((b,i)=>b.setAttribute('aria-pressed',i===index));
+}
+function bind(id, initial, update) {
+  const choose = i => {select(id,i); update(i)};
+  [...$(id).children].forEach((b,i)=>b.onclick=()=>choose(i));
+  choose(initial);
+}
+function themeButton() {
+  const dark = document.documentElement.dataset.theme==='dark';
+  $('theme').innerHTML=svg(dark?'sun':'night')+' <span>'+(dark?'浅色模式':'深色模式')+'</span>';
+}
+themeButton();
+$('theme').onclick=()=>{
+  const root=document.documentElement;
+  root.dataset.theme=root.dataset.theme==='dark'?'light':'dark';
+  try { localStorage.setItem('etk-vis-theme',root.dataset.theme) } catch {}
+  themeButton();
+};
+const navLinks=[...document.querySelectorAll('nav a')];
+function trackSection(){
+  const active=navLinks.findLast(link=>$(link.hash.slice(1)).getBoundingClientRect().top<=100) || navLinks[0];
+  const last=window.innerHeight + scrollY >= document.documentElement.scrollHeight - 2;
+  const link=last ? navLinks.at(-1) : active;
+  if(link.hasAttribute('aria-current')) return;
+  navLinks.forEach(a=>a.removeAttribute('aria-current'));
+  link.setAttribute('aria-current','location');
+  const bar=link.parentElement;
+  if(bar.scrollWidth>bar.clientWidth) bar.scrollLeft=link.offsetLeft - bar.clientWidth/2 + link.clientWidth/2;
+}
+window.addEventListener('scroll',trackSection,{passive:true});
+trackSection();
+
+// Each cell denotes one block ending at x. For KDA it represents a single state.
+function draw(id, end, rows, highlights, selected=0, pin=0) {
+  const big=id==='map', editable=id==='matrix', axis=range(end);
+  const root=$(id);
+  const focused=root.contains(document.activeElement) && document.activeElement.dataset.key;
+  root.style.setProperty('--n',axis.length);
+  root.innerHTML=`<div class="axis"><span>${big?'块尾位置 · token':'块尾'}</span>`+
+    axis.map(x=>big?`<button data-key="${x}" aria-label="检查位置 ${x}" aria-pressed="${selected===x}">${x}</button>`:`<span>${x}</span>`).join('')+'</div>'+
+    rows.map((row,i)=>{
+      const label=big?`${names[i]}<small>${payloads[i]}</small>`:labels[i];
+      return `<div class="track ${groups[i]}"><label>${label}</label>`+axis.map(x=>{
+        const saved=row.has(x), active=highlights[i].includes(x), held=i===1 && x===pin;
+        const style=held?'pinned':saved?(active?'used':'saved'):(active?'missing':'');
+        const cls='cell '+style+(x===selected?' selected':'');
+        const desc=`${names[i]} · ${i===1?'S'+x:'['+(x-16)+', '+x+')'} · ${saved?'已登记':held?'暂留，未登记':'未登记'}`;
+        if(editable) return `<button class="${cls}" data-key="${i}-${x}" aria-pressed="${saved}" aria-label="${desc}" title="${desc}">${saved?'✓':'＋'}</button>`;
+        const text=held?'S':saved?(big?svg(groups[i]):i===1?'S':'KV'):active?'×':'·';
+        return `<span class="${cls}" data-end="${x}" role="img" aria-label="${desc}" title="${desc}">${text}</span>`;
+      }).join('')+'</div>';
+    }).join('');
+  if(focused) root.querySelector(`[data-key="${focused}"]`)?.focus({preventScroll:true});
+}
+
+function inspect(x){
+  const required=need(x);
+  draw('map',128,promptCache,required,x);
+  const pass=required.map((items,i)=>covers(promptCache[i],items));
+  const valid=pass.every(Boolean);
+  const info=[
+    `[0, ${x}) · ${x/16} 块`,
+    `S${x} · ${pass[1]?'1 个状态快照':'未保存该状态'}`,
+    `[${Math.max(0,x-31)}, ${x}) · 需要 ${required[2].length} 块`
+  ];
+  const desc=x===112?'重发时留出最后一个 token，127 向下对齐至 112。':x===128?'追加新内容时，原 Prompt 的所有块都可以复用。':
+    x===64?'首次遇到分叉时，只有 Full 能覆盖 64，联合命中为 0。':'此处缺少 KDA 快照，无法从更晚的状态倒推。';
+  $('inspect').innerHTML=`<div><small>候选恢复位置</small>
+    <div class="row"><div class="value">${x} <span>tokens</span></div>
+    <div class="result ${valid?'ok':'warn'}">${valid?'可恢复':'不可恢复'}</div></div>
+    <p>${desc}</p></div>
+    <div class="checks">${pass.map((v,i)=>`<div class="${groups[i]}"><b>${svg(v?'ok':'miss')}${names[i]}</b><small>${info[i]}</small></div>`).join('')}</div>`;
+  select('scenario',[112,128,64].indexOf(x));
+}
+bind('scenario',0,i=>inspect([112,128,64][i]));
+$('map').onclick=e=>{
+  const b=e.target.closest('button');
+  const end=b?.dataset.key || e.target.closest('[data-end]')?.dataset.end;
+  if(end) inspect(Number(end));
+};
+
+const stages=[
+  ['先保存重发需要的状态','112 tokens','⌊(128 − 1) / 16⌋ × 16 = 112。Full 登记前 7 块，KDA 保存 S112。SWA 要覆盖前 31 个 token，所以登记结束于 96 和 112 的两块。'],
+  ['再保存续写需要的状态','128 tokens','⌊128 / 16⌋ × 16 = 128。三组都补上 128。两个恢复位置共用结束于 112 的 SWA 块，因此一共只需登记 3 个窗口块。'],
+  ['Decode 又算完 40 个 token','暂留 S160','Full 新增结束于 144 和 160 的完整块。KDA 暂留越过 Prompt 后最近的完整边界。SWA 继续写运行时 KV，默认不会为每个 Decode 边界登记窗口。末尾 8 个 token 尚未成块。'],
+  ['释放时登记最新的 Decode 快照','联合命中 128','KDA 登记 S160，但 SWA 缺少结束于 144 和 160 的窗口块。若原来的块未被淘汰，下一轮只能从 128 继续。']
+];
+bind('events',1,i=>{
+  const rows=i===0?cache(112,[112],[96,112]):i===1?promptCache:cache(160,i===2?[112,128]:[112,128,160],[96,112,128]);
+  const added=[need(112),[[128],[128],[128]],[[144,160],[],[]],[[],[160],[]]][i];
+  draw('writes',160,rows,added,0,i===2?160:0);
+  const [title,k,v]=stages[i];
+  $('eventTitle').textContent=title;
+  $('eventInfo').innerHTML=`<strong class="emphasis">${k}</strong><p>${v}</p>`;
+});
+
+bind('target',0,i=>{
+  $('pathTitle').textContent=i?'请求 B 如何补齐 S64？':'如何同时得到 S112 和 S128？';
+  // Compare the scheduler's actual split points with a backend that exports inside a chunk.
+  const panels=i?[
+    ['先截断到分叉点',[64],0,'Full 发现公共前缀到 64。调度器把 B 的第一段停在 64，直接保存 S64，并为该位置保留 SWA 窗口。'],
+    ['继续处理余下的 Prompt',[64,128],112,'从 S64 继续算到 128。若后端支持在偏移 48 处导出，就在这段内额外保存 S112，否则还需在 112 再切一次。']
+  ]:[
+    ['方案 A · 切成两次 forward',[112,128],0,'第一段在重发边界停下，保存 S112。第二段读取 S112，继续计算最后 16 个 token，生成 S128。'],
+    ['方案 B · 一次 forward 内导出',[128],112,'调度器另分配一个快照块。内核计算经过 112 时导出卷积和递归状态，运行块继续更新到 S128。']
+  ];
+  $('paths').innerHTML=panels.map(([title,ends,checkpoint,desc])=>{
+    const last=ends.at(-1);
+    const bar=ends.map((e,k)=>{
+      const length=e-(ends[k-1]||0);
+      return `<div style="--len:${length}">${length<25?length:length+' tokens'}</div>`;
+    }).join('');
+    const markers=[...ends.slice(0,-1),checkpoint].filter(Boolean).map(x=>
+      `<span class="marker" style="left:${100*x/128}%">${x}</span><span class="out" style="left:${100*x/128}%">S${x}</span>`).join('');
+    return `<article><h3>${title}</h3><div class="rail" style="width:${100*last/128}%">
+      ${bar}<span class="start">0</span>${markers}<span class="end">${last}</span><span class="mark-end">S${last}</span>
+      </div><p>${desc}</p></article>`;
+  }).join('');
+  $('alignNote').innerHTML=`快照必须严格落在当前计算段内，偏移量按后端要求对齐。此处导出 S112 的偏移为 <strong>${i?'112 − 64 = 48':'112 − 0 = 112'}</strong>，满足 FlashKDA 的 16 对齐，无法满足 FlashInfer 的 32 对齐。Triton 使用 <code>FLA_CHUNK_SIZE</code>。${i?"分叉点先通过切段保存。":"两条路径最终都保留 S112 和 S128。"}`;
+});
+
+document.querySelectorAll('[data-path]').forEach(link=>{
+  link.onclick=()=>$('target').children[link.dataset.path].click();
+});
+
+// A shorter candidate requires rechecking sparse groups. Full is downward closed.
+function lookup(rows, group, ceiling) {
+  for(let end=ceiling;end>0;end-=16){
+    if(covers(rows[group],need(end)[group])) return end;
+  }
+  return 0;
+}
+function reconcile(rows, ceiling) {
+  const trace=[];
+  let start=ceiling;
+  while(true){
+    const full=trace.length?start:lookup(rows,0,start);
+    const kda=lookup(rows,1,full);
+    const swa=lookup(rows,2,kda);
+    trace.push([start,full,kda,swa]);
+    if(swa===start) return {hit:swa,trace};
+    start=swa;
+  }
+}
+const examples=[
+  [128,[64,128],[48,64,96,112],'分叉点 64 仍在，128 的 SWA 尾块已被淘汰。'],
+  [160,[112,128,160],[96,112,128],'沿用第 01 节释放后的缓存，新请求包含上轮输出。'],
+  [160,[128,160],[96,112],'从多轮续写中再移除 S112 和结束于 128 的 SWA 块。']
+];
+let rows, ceiling, example;
+function redrawHits(){
+  const {hit,trace}=reconcile(rows,ceiling);
+  draw('matrix',ceiling,rows,need(hit));
+  const maxima=groups.map((_,i)=>lookup(rows,i,ceiling));
+  const minimum=Math.min(...maxima);
+  $('individual').innerHTML='各组单独查询 '+maxima.map((v,i)=>`<b class="${groups[i]}">${labels[i]}　${v}</b>`).join('')+`<span>最小值　${minimum}</span>`;
+  $('trace').innerHTML=['轮次','候选上限','Full','KDA','SWA'].map(t=>`<b>${t}</b>`).join('')+
+    trace.map((steps,n)=>`<b class="num">#${n+1}</b>`+steps.map((v,j)=>
+      `<span class="${j && v<steps[j-1]?'cut':j===3 && v===steps[0]?'match':''}">${v}</span>`).join('')).join('');
+  const absent=need(minimum).map((list,i)=>covers(rows[i],list)?'':labels[i]).filter(Boolean);
+  const reason=minimum>hit?`三个独立上限中最短的是 ${minimum}，但 ${absent.join('、')} 在 ${minimum} 缺少恢复数据。`:'';
+  const detail=hit?`在 ${hit} 处，Full 的前 ${hit/16} 块、S${hit} 和 SWA 的末尾 ${need(hit)[2].length} 块均可用。`:'没有共同的非零恢复位置，需要从头计算。';
+  $('joint').innerHTML=`<strong class="emphasis">命中 ${hit} tokens</strong><p>${reason}${detail}</p>`;
+}
+function initHits(i){
+  example=i;
+  const [max,kda,swa,text]=examples[i];
+  ceiling=max;
+  rows=cache(max,kda,swa);
+  $('job').textContent=`查询上限 ${max}。${text}`;
+  redrawHits();
+}
+bind('cases',0,initHits);
+$('matrix').onclick=e=>{
+  const b=e.target.closest('button');
+  if(!b) return;
+  const [g,x]=b.dataset.key.split('-').map(Number);
+  if(rows[g].has(x)) rows[g].delete(x);
+  else rows[g].add(x);
+  $('job').textContent=`查询上限 ${ceiling}。已${rows[g].has(x)?'补回':'移除'} ${labels[g]} 在 ${x} 处的块。`;
+  redrawHits();
+};
+$('restore').onclick=()=>initHits(example);
+
+const lives=[
+  [1,'H96 · SWA','未入队','A 持有','A 已算到 112。这个块仍覆盖下一步所需的部分窗口。示例假设只有 A 引用它。'],
+  [0,'H96 · SWA','缓存队尾','A 已释放','A 已算到 128。在下次分配前清理窗口，结束于 96 的块已滑出。引用归零，旧哈希仍能查到它。'],
+  [1,'H96 · SWA','移出队列','B 持有','B 重发相同 Prompt，恢复到 112 时需要这个块。分配阶段 touch() 增加引用，块从空闲队列移出。'],
+  [1,'旧键已删除','未入队','C 重新使用','B 归还引用后，该块再次进入队列。待更靠前的块都用完，C 分配到这个物理块，分配器删除旧哈希，再交给 C 写入。']
+];
+function stats(items){
+  return items.map(([name,value,active])=>`<div class="${active?'on':''}"><small>${name}</small><b>${value}</b></div>`).join('');
+}
+bind('life',1,i=>{
+  const [refs,key,q,owner,note]=lives[i];
+  $('lifecycle').innerHTML=stats([['使用情况',owner],['引用计数',refs],['原前缀索引',key,i!==3],['空闲队列',q]]);
+  $('lifeNote').textContent=note;
+});
+
+// Full has the longest table. Insert the other groups before its equal-end blocks.
+const queue=[[...range(128)],[128],[96,112,128]]
+  .flatMap((positions,g)=>positions.map(x=>({g,x})))
+  .sort((a,b)=>b.x-a.x || (a.g||3)-(b.g||3));
+function pressure(){
+  const count=Number($('pressure').value);
+  $('taken').value=count;
+  const left=cache(128,[112,128],[96,112,128]);
+  $('queue').innerHTML=queue.map(({g,x},i)=>{
+    if(i<count) left[g].delete(x);
+    return `<span class="qblock ${groups[g]} ${i<count?'gone':''}">${'FKW'[g]}${x}</span>`;
+  }).join('');
+  const {hit}=reconcile(left,128);
+  $('evictNote').innerHTML=`<strong class="emphasis">可恢复至 ${hit}</strong><p>${hit===128?'三组在 128 都齐全。':hit===112?'128 已不完整。S112 仍在，结束于 96、112 的窗口块和前七个 Full 块也都还在。':'即使 S112 仍在，其他组也无法配合恢复。更短的位置没有可用的 KDA 快照。'}${count<queue.length?'下一块是 '+labels[queue[count].g]+' 的 '+queue[count].x+'。':'这批块已全部取走。'}</p>`;
+}
+$('pressure').max=queue.length;
+$('pressure').oninput=pressure;
+pressure();
+
+const presets=[[64,64,64],[64,256,64],[64,256,128]];
+const gcd=(a,b)=>b?gcd(b,a%b):a;
+const lcm=(a,b)=>a/gcd(a,b)*b;
+$('selectors').innerHTML=names.map((name,i)=>`<label class="${groups[i]}">${labels[i]} <select aria-label="${name} Block Size">${[32,64,128,256].map(b=>`<option>${b}</option>`).join('')}</select></label>`).join('');
+const selects=[...$('selectors').querySelectorAll('select')];
+function computeSizes(){
+  const sizes=selects.map(el=>Number(el.value));
+  select('presets',presets.findIndex(p=>p.every((s,i)=>s===sizes[i])));
+  const hash=sizes.reduce(gcd), scheduler=sizes.reduce(lcm);
+  const fine=sizes[1]>hash && sizes[2]===hash;
+  const unit=fine?hash:scheduler;
+  const upper=Math.floor(448/unit)*unit;
+  $('alignment').innerHTML=stats([['哈希粒度 · GCD',hash],['调度粒度 · LCM',scheduler],['命中粒度',unit,true]]);
+  $('rulers').innerHTML=[...sizes,unit].map((size,i)=>`<div class="ruler ${groups[i]||'full'}">
+    <span>${labels[i]||'候选点'} · ${size}</span><div class="tape">${range(512,size).map(x=>
+      `<div title="${x}" class="${x>upper?'beyond':''}">${x}</div>`).join('')}</div></div>`).join('');
+  const why=hash===scheduler?'三组等大，哈希和调度粒度一致。':
+    fine?'KDA 块大于哈希粒度，SWA 块恰好等于哈希粒度。Full 和 KDA 支持细粒度查询，可按哈希边界命中。':
+    sizes[2]!==hash?'普通 SWA 只能按自己的整块查询。它的块大于哈希粒度，整组退回调度粒度。':
+    'KDA 块等于哈希粒度，未启用块内状态命中，按调度粒度对齐。';
+  $('limit').innerHTML=`<strong class="emphasis">上限 ${upper} tokens</strong><p>${why}⌊448 / ${unit}⌋ × ${unit} = ${upper}。</p>`;
+}
+bind('presets',2,i=>{
+  selects.forEach((el,g)=>el.value=presets[i][g]);
+  computeSizes();
+});
+$('selectors').onchange=computeSizes;
+
+const core='vllm/v1/core/';
+const single=core+'single_type_kv_cache_manager.py';
+const coordinator=core+'kv_cache_coordinator.py';
+const utils=core+'kv_cache_utils.py';
+const pool=core+'block_pool.py';
+const sources={
+  config:['保留策略','vllm/config/cache.py',309,316],
+  groups:['分组与共享块池',coordinator,124,158],
+  hash:['按组查找',pool,181,207],
+  write:['调度时登记',core+'kv_cache_manager.py',843,878],
+  bounds:['重发与续写',coordinator,75,94],
+  mask:['SWA 窗口',single,1346,1416],
+  decode:['Decode 状态',single,2880,2931],
+  split:['切分 Prefill',core+'sched/scheduler.py',643,753],
+  export:['独立快照块',single,2703,2759],
+  kernel:['KDA 导出对齐','vllm/model_executor/layers/mamba/kda_checkpoint.py',22,33],
+  hit:['迭代求交',coordinator,808,928],
+  full:['Full 查询',single,907,990],
+  kda:['KDA 查询',single,2240,2311],
+  swa:['SWA 查询',single,1258,1343],
+  skip:['释放旧块',single,845,883],
+  free:['引用与优先级',pool,816,875],
+  order:['跨组排序',coordinator,773,806],
+  pool:['重新分配',pool,704,749],
+  sizes:['粒度计算',utils,904,952],
+  partial:['细粒度条件',utils,801,855],
+  partialtest:['三组回退测试','tests/v1/core/prefix_cache/test_partial_prefix_cache_hits.py',2203,2270]
+};
+document.querySelectorAll('[data-src]').forEach(el=>{
+  el.innerHTML='对应源码 '+el.dataset.src.split(',').map(key=>{
+    const [text,file,a,b]=sources[key];
+    return `<a href="https://github.com/vllm-project/vllm/blob/07cfa58557b590f5310e58387ff523ba1d1e12ba/${file}#L${a}-L${b}" target="_blank" rel="noopener">${text}</a>`;
+  }).join('');
+});
+</script>
+</body>
+</html>

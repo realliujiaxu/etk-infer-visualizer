@@ -10,6 +10,7 @@
 | :--- | :--- | :--- |
 | **算子流水线** | [`operators/v41f_wv_o_proj_pipeline.html`](./operators/v41f_wv_o_proj_pipeline.html) | Ascend 950 `v41f_wv_o_proj` 融合算子可视化：Wv 分组投影 + 在线 MX32 FP8 量化 + O-proj，涵盖 10 管线因果排程甘特图、UB→AIC 硬件直通步进演示、32 核环形调度与 L1/UB 内存分区（整合自 `operator-visualizer`）。 |
 | **KV Cache 布局** | [`kv_cache/step5_kv_cache_layout.html`](./kv_cache/step5_kv_cache_layout.html) | Step-5-Preview 真实规模（92 层及 +3 MTP 层）在 `LBNHC (Ascend)`、`BLNHC (vLLM)` 与 `LBNHC (ROCm)` 下的物理显存排布与 Padding 对比，支持 `1× ~ 32×` 缩放平移、全景 Minimap 与精确字节检查（整合自 `kv-cache-layout-visualizer`）。 |
+| **KV Cache 布局** | [`kv_cache/hybrid_prefix_cache.html`](./kv_cache/hybrid_prefix_cache.html) | 在 `prefix_cache_retention_interval=0` 下交互查看 Full Attention、KDA 和 SWA 的写入、快照、联合命中、释放与淘汰，并计算不同 Block Size 的命中粒度。 |
 | **KV Pool 调度** | [`kv_pool/ascend_store_mooncake_layerwise_restore.html`](./kv_pool/ascend_store_mooncake_layerwise_restore.html) | AscendStore + Mooncake 外部共享池逐层回填（Layerwise Restore）交互图解，覆盖 6 步端到端流程动画、边算边搬错层流水线、地址预建优化对比与可点击术语词典。 |
 | **KV Pool 调度** | [`kv_pool/ascend_store_hybrid_kv_pool.html`](./kv_pool/ascend_store_hybrid_kv_pool.html) | 通过三个共享前缀的请求演示接收、查询、判断、计算与写回。点击组件了解分工，切换分叉点缓存策略比较复用量。 |
 
@@ -28,6 +29,7 @@ etk-infer-visualizer/
 ├── operators/
 │   └── v41f_wv_o_proj_pipeline.html                     # 算子流水与片上内存可视化
 ├── kv_cache/
+│   ├── hybrid_prefix_cache.html                       # Hybrid 模型的前缀缓存管理
 │   └── step5_kv_cache_layout.html                       # KV Cache 物理布局对比可视化
 └── kv_pool/
     ├── ascend_store_hybrid_kv_pool.html                # Hybrid 模型的 KV Pool 执行流程

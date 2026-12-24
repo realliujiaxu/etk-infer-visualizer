@@ -478,7 +478,7 @@
           <span id="total-badge" class="count-badge mono">0 个可视化</span>
         </div>
         <p class="subtitle">
-          面向昇腾 NPU / GPU 推理系统的交互式可视化导航站，汇总高性能融合算子流水、KV Cache 物理显存排布与 KV Pool 的调度和复用流程。
+          面向昇腾 NPU / GPU 推理系统的交互式可视化导航站，汇总高性能融合算子流水、KV Cache 布局与前缀复用、KV Pool 的调度和复用流程。
         </p>
       </div>
       <div class="header-actions">
@@ -526,7 +526,7 @@
       },
       kv_cache: {
         label: 'KV Cache 布局',
-        desc: '不同后端与布局格式下的物理显存排布、对齐与 Padding 对比',
+        desc: '物理显存排布、块对齐、混合注意力的前缀缓存与复用',
         cls: 'mod-kv_cache'
       },
       kv_pool: {
@@ -563,6 +563,19 @@
         tags: ['三布局一键对比', 'MTP Padding 分析', '1×~32× 缩放平移', '全景 Minimap', '精确字节检查'],
         description: '完整呈现 Step-5-Preview 真实规模（92 层及开启 MTP 后 92+3 层）在 LBNHC (Ascend)、BLNHC (vLLM) 与 LBNHC (ROCm) 下的物理字节排布与全组 Padding 差异，支持缩放拖拽、全景导航与关键边界一键聚焦。',
         updatedAt: '2026-12-02'
+      },
+      {
+        id: 'hybrid_prefix_cache',
+        name: 'Hybrid Prefix Cache',
+        title: 'Full Attention、KDA 与 SWA 如何共同复用前缀',
+        module: 'KV Cache 布局',
+        moduleKey: 'kv_cache',
+        file: './kv_cache/hybrid_prefix_cache.html',
+        hardware: 'vLLM V1',
+        meta: 'Full Attention + KDA + SWA · prefix_cache_retention_interval=0',
+        tags: ['稀疏保留', 'KDA 快照', '联合命中', '跨组淘汰', 'Block Size'],
+        description: '从一个 128 token 的请求出发，观察三组缓存的写入和释放。逐块移除缓存，追踪命中位置如何回退，再调整三组块大小，比较可复用的前缀长度。',
+        updatedAt: '2026-12-24'
       },
       {
         id: 'ascend_store_mooncake_layerwise_restore',
